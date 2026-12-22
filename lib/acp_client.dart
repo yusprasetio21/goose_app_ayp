@@ -1,0 +1,358 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+/// Minimal ACP (Agent Client Protocol) client over WebSocket / JSON-RPC 2.0.
+///
+/// goose exposes ACP via `goose serve` at ws(s)://host[:port]/acp
+/// (auth: `token` query param or X-Secret-Key header).
+/// Standard ACP methods used here (JSON-RPC 2.0):
+///   initialize, session/new, session/prompt, session/update (notif),
+///   session/request_permission (server->client), session/load,
+///   session/list, session/cancel.
+
+class AcpToolCall {
+  AcpToolCall({
+    required this.toolCallId,
+    this.title,
+    this.name,
+    this.kind,
+    this.status = 'pending',
+  });
+
+  final String toolCallId;
+  String? title;
+  String? name;
+  String? kind;
+  String status;
+
+  factory AcpToolCall.fromUpdate(Map<String, dynamic> u) => AcpToolCall(
+        toolCallId: (u['toolCallId'] ?? '').toString(),
+        title: u['title']?.toString(),
+        name: u['name']?.toString(),
+        kind: u['kind']?.toString(),
+        status: (u['status'] ?? 'pending').toString(),
+      );
+}
+
+class AcpPermissionOption {
+  AcpPermissionOption({required this.optionId, required this.name, required this.kind});
+  final String optionId;
+  final String name;
+  final String kind;
+}
+
+class AcpPermissionRequest {
+  AcpPermissionRequest({
+    required this.rpcId,
+    required this.options,
+    this.toolCallId,
+    this.toolTitle,
+    this.toolKind,
+  });
+
+  final dynamic rpcId;
+  final String? toolCallId;
+  final String? toolTitle;
+  final String? toolKind;
+  final List<AcpPermissionOption> options;
+}
+
+class AcpSessionInfo {
+  AcpSessionInfo({required this.sessionId, required this.cwd, this.title, this.updatedAt});
+
+  final String sessionId;
+  final String cwd;
+  final String? title;
+  final String? updatedAt;
+
+  factory AcpSessionInfo.fromJson(Map<String, dynamic> j) => AcpSessionInfo(
+        sessionId: (j['sessionId'] ?? '').toString(),
+        cwd: (j['cwd'] ?? '').toString(),
+        title: j['title']?.toString(),
+        updatedAt: j['updatedAt']?.toString(),
+      );
+}
+
+class AcpException implements Exception {
+  AcpException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class AcpClient {
+  WebSocketChannel? _channel;
+  StreamSubscription<dynamic>? _sub;
+  int _nextId = 1;
+  final Map<int, Completer<dynamic>> _pending = {};
+
+  /// Filled from the `initialize` response.
+  Map<String, dynamic>? agentCapabilities;
+
+  void Function(String sessionId, String delta)? onAgentText;
+  void Function(String sessionId, String delta)? onAgentThought;
+  void Function(String sessionId, String delta)? onUserMessageChunk;
+  void Function(String sessionId, AcpToolCall call)? onToolCall;
+  void Function(AcpPermissionRequest req)? onPermissionRequest;
+  void Function(String message, {bool isError})? onLog;
+  void Function()? onDisconnected;
+
+  bool get isConnected => _channel != null;
+
+  bool get supportsLoadSession => agentCapabilities?['loadSession'] == true;
+
+  bool get supportsSessionList {
+    final caps = agentCapabilities?['sessionCapabilities'];
+    return caps is Map && caps['list'] != null;
+  }
+
+  /// Convert a user-entered base URL into a websocket URL for the ACP endpoint.
+  /// e.g. `https://foo.trycloudflare.com` -> `wss://foo.trycloudflare.com/acp?token=...`
+  static String buildSocketUrl(String baseUrl, {String? token}) {
+    var u = baseUrl.trim();
+    if (u.isEmpty) throw AcpException('URL server masih kosong');
+    if (!u.startsWith('http://') &&
+        !u.startsWith('https://') &&
+        !u.startsWith('ws://') &&
+        !u.startsWith('wss://')) {
+      u = 'https://$u';
+    }
+    if (u.startsWith('https://')) u = 'wss://${u.substring(8)}';
+    if (u.startsWith('http://')) u = 'ws://${u.substring(7)}';
+    while (u.endsWith('/')) {
+      u = u.substring(0, u.length - 1);
+    }
+    if (!u.endsWith('/acp')) u = '$u/acp';
+    final t = token?.trim() ?? '';
+    if (t.isNotEmpty) {
+      u = '$u?token=${Uri.encodeQueryComponent(t)}';
+    }
+    return u;
+  }
+
+  Future<void> connect(String socketUrl) async {
+    await disconnect();
+    final channel = WebSocketChannel.connect(Uri.parse(socketUrl));
+    _channel = channel;
+    _sub = channel.stream.listen(
+      _onData,
+      onError: (Object e) {
+        onLog?.call('Koneksi error: $e', isError: true);
+        _cleanup();
+      },
+      onDone: () {
+        onLog?.call('Koneksi tertutup oleh server');
+        _cleanup();
+      },
+    );
+  }
+
+  Future<void> disconnect() async {
+    final ch = _channel;
+    _cleanup();
+    try {
+      await ch?.sink.close();
+    } catch (_) {}
+  }
+
+  void _cleanup() {
+    _sub?.cancel();
+    _sub = null;
+    _channel = null;
+    agentCapabilities = null;
+    for (final c in _pending.values) {
+      if (!c.isCompleted) c.completeError(AcpException('Koneksi terputus'));
+    }
+    _pending.clear();
+    onDisconnected?.call();
+  }
+
+  void _send(Map<String, dynamic> msg) {
+    final ch = _channel;
+    if (ch == null) throw AcpException('Belum terhubung ke server');
+    ch.sink.add(jsonEncode(msg));
+  }
+
+  Future<dynamic> _request(String method, [Map<String, dynamic>? params]) {
+    final id = _nextId++;
+    final c = Completer<dynamic>();
+    _pending[id] = c;
+    _send({
+      'jsonrpc': '2.0',
+      'id': id,
+      'method': method,
+      if (params != null) 'params': params,
+    });
+    return c.future;
+  }
+
+  void _notify(String method, Map<String, dynamic> params) {
+    _send({'jsonrpc': '2.0', 'method': method, 'params': params});
+  }
+
+  void _onData(dynamic data) {
+    dynamic msg;
+    try {
+      msg = jsonDecode(data as String);
+    } catch (_) {
+      return;
+    }
+    if (msg is! Map<String, dynamic>) return;
+
+    final hasMethod = msg.containsKey('method');
+    final hasId = msg.containsKey('id');
+
+    if (!hasMethod && hasId) {
+      // Response to one of our requests.
+      final rawId = msg['id'];
+      final id = rawId is int ? rawId : int.tryParse('$rawId');
+      final c = _pending.remove(id);
+      if (c == null) return;
+      if (msg.containsKey('error')) {
+        final err = msg['error'];
+        if (!c.isCompleted) {
+          c.completeError(AcpException('${err is Map ? err['message'] ?? err : err}'));
+        }
+      } else if (!c.isCompleted) {
+        c.complete(msg['result']);
+      }
+    } else if (hasMethod && hasId) {
+      _onServerRequest(msg);
+    } else if (hasMethod) {
+      _onNotification(msg);
+    }
+  }
+
+  void _onServerRequest(Map<String, dynamic> msg) {
+    final method = msg['method'] as String;
+    final id = msg['id'];
+    if (method == 'session/request_permission') {
+      final params = (msg['params'] ?? <String, dynamic>{}) as Map<String, dynamic>;
+      final toolCall = (params['toolCall'] ?? <String, dynamic>{}) as Map<String, dynamic>;
+      final rawOpts = (params['options'] as List?) ?? const [];
+      final req = AcpPermissionRequest(
+        rpcId: id,
+        toolCallId: toolCall['toolCallId']?.toString(),
+        toolTitle: toolCall['title']?.toString(),
+        toolKind: toolCall['kind']?.toString(),
+        options: rawOpts
+            .whereType<Map<String, dynamic>>()
+            .map((o) => AcpPermissionOption(
+                  optionId: (o['optionId'] ?? '').toString(),
+                  name: (o['name'] ?? o['optionId'] ?? '').toString(),
+                  kind: (o['kind'] ?? '').toString(),
+                ))
+            .toList(),
+      );
+      onPermissionRequest?.call(req);
+    } else {
+      // This phone client does not implement fs/*, terminal/*, etc.
+      _send({
+        'jsonrpc': '2.0',
+        'id': id,
+        'error': {'code': -32601, 'message': 'Client tidak mendukung method: $method'},
+      });
+    }
+  }
+
+  /// Response to a `session/request_permission` initiated by the agent.
+  /// Pass `null` to cancel.
+  void respondPermission(AcpPermissionRequest req, String? optionId) {
+    _send({
+      'jsonrpc': '2.0',
+      'id': req.rpcId,
+      'result': {
+        'outcome': optionId == null
+            ? {'outcome': 'cancelled'}
+            : {'outcome': 'selected', 'optionId': optionId},
+      },
+    });
+  }
+
+  void _onNotification(Map<String, dynamic> msg) {
+    if (msg['method'] != 'session/update') return;
+    final params = (msg['params'] ?? <String, dynamic>{}) as Map<String, dynamic>;
+    final sessionId = params['sessionId']?.toString() ?? '';
+    final update = (params['update'] ?? <String, dynamic>{}) as Map<String, dynamic>;
+    switch (update['sessionUpdate']) {
+      case 'agent_message_chunk':
+        final text = _contentText(update['content']);
+        if (text.isNotEmpty) onAgentText?.call(sessionId, text);
+        break;
+      case 'agent_thought_chunk':
+        final text = _contentText(update['content']);
+        if (text.isNotEmpty) onAgentThought?.call(sessionId, text);
+        break;
+      case 'user_message_chunk':
+        final text = _contentText(update['content']);
+        if (text.isNotEmpty) onUserMessageChunk?.call(sessionId, text);
+        break;
+      case 'tool_call':
+      case 'tool_call_update':
+        onToolCall?.call(sessionId, AcpToolCall.fromUpdate(update));
+        break;
+      default:
+        break;
+    }
+  }
+
+  static String _contentText(dynamic content) {
+    if (content is Map && content['text'] != null) return content['text'].toString();
+    if (content is List) {
+      return content.map(_contentText).where((s) => s.isNotEmpty).join();
+    }
+    return '';
+  }
+
+  // ----- High-level ACP calls -----
+
+  Future<void> initialize() async {
+    final res = await _request('initialize', {
+      'protocolVersion': 1,
+      'clientCapabilities': <String, dynamic>{},
+    });
+    if (res is Map) {
+      final caps = res['agentCapabilities'];
+      agentCapabilities = caps is Map ? caps.cast<String, dynamic>() : null;
+    }
+  }
+
+  Future<String> newSession(String cwd) async {
+    final res = await _request('session/new', {'cwd': cwd, 'mcpServers': <dynamic>[]});
+    return (res as Map)['sessionId'].toString();
+  }
+
+  /// Load an existing session; the agent replays history via session/update.
+  Future<void> loadSession(String sessionId, String cwd) async {
+    await _request('session/load', {'sessionId': sessionId, 'cwd': cwd, 'mcpServers': <dynamic>[]});
+  }
+
+  Future<List<AcpSessionInfo>> listSessions({String? cwd, String? cursor}) async {
+    final res = await _request('session/list', {
+      if (cwd != null && cwd.isNotEmpty) 'cwd': cwd,
+      if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
+    });
+    final list = (res is Map ? res['sessions'] as List? : null) ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(AcpSessionInfo.fromJson)
+        .toList();
+  }
+
+  /// Send a prompt; resolves when the turn finishes (stopReason).
+  /// Streaming output arrives via onAgentText / onToolCall.
+  Future<String> prompt(String sessionId, String text) async {
+    final res = await _request('session/prompt', {
+      'sessionId': sessionId,
+      'prompt': [
+        {'type': 'text', 'text': text},
+      ],
+    });
+    return res is Map ? (res['stopReason']?.toString() ?? '') : '';
+  }
+
+  void cancel(String sessionId) => _notify('session/cancel', {'sessionId': sessionId});
+}
