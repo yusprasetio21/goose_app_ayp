@@ -1,6 +1,15 @@
+﻿import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'acp_client.dart';
+import 'content_viewer.dart';
+import 'mermaid_viewer.dart';
 import 'settings_screen.dart';
 import 'settings_store.dart';
 
@@ -41,13 +50,24 @@ class _GooseMobileAppState extends State<GooseMobileApp> {
   @override
   Widget build(BuildContext context) {
     final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF8BC34A),
+      seedColor: const Color(0xFF7CB342),
       brightness: Brightness.dark,
+      surface: const Color(0xFF111417),
     );
     return MaterialApp(
       title: 'Goose Mobile',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorScheme: scheme, useMaterial3: true),
+      theme: ThemeData(
+        colorScheme: scheme,
+        useMaterial3: true,
+        scaffoldBackgroundColor: const Color(0xFF0F1214),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFF111417),
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+        ),
+        snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
+      ),
       home: _settings == null
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : ChatScreen(settings: _settings!),
@@ -63,9 +83,26 @@ abstract class _Entry {
   DateTime time = DateTime.now();
 }
 
+class _Attachment {
+  _Attachment({
+    required this.name,
+    required this.path,
+    required this.mime,
+    this.bytes,
+    this.isImage = false,
+  });
+  final String name;
+  final String path;
+  final String mime;
+  final Uint8List? bytes;
+  final bool isImage;
+  String get ext => name.contains('.') ? name.split('.').last.toLowerCase() : '';
+}
+
 class _UserMsg extends _Entry {
-  _UserMsg(this.text);
+  _UserMsg(this.text, {this.attachments = const []});
   final String text;
+  final List<_Attachment> attachments;
 }
 
 class _AssistantMsg extends _Entry {
@@ -115,6 +152,9 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _busy = false;
   String _status = 'Belum terhubung';
 
+  final ImagePicker _picker = ImagePicker();
+  final List<_Attachment> _attachments = [];
+
   @override
   void initState() {
     super.initState();
@@ -163,7 +203,7 @@ class _ChatScreenState extends State<ChatScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
       _scroll.animateTo(
-        _scroll.position.maxScrollExtent,
+        _scroll.position.maxScrollExtent + 120,
         duration: const Duration(milliseconds: 250),
         curve: Curves.easeOut,
       );
@@ -188,7 +228,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final caps = <String>[];
       if (_client.supportsLoadSession) caps.add('resume');
       if (_client.supportsSessionList) caps.add('riwayat');
-      _setStatus('Terhubung ✓  [${caps.join(", ")}]');
+      _setStatus('Terhubung ✓  ${caps.isNotEmpty ? "[${caps.join(", ")}]" : ""}');
 
       final last = _settings.lastSessionId;
       if (last.isNotEmpty && _client.supportsLoadSession) {
@@ -303,34 +343,232 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _send() async {
     final text = _input.text.trim();
-    if (text.isEmpty || _busy || _connecting) return;
+    if ((text.isEmpty && _attachments.isEmpty) || _busy || _connecting) return;
     _input.clear();
 
+    final pending = List<_Attachment>.from(_attachments);
     setState(() {
-      _entries.add(_UserMsg(text));
+      _entries.add(_UserMsg(text, attachments: pending));
       _busy = true;
+      _attachments.clear();
     });
     _scrollToBottom();
 
-    try {
-      if (!_client.isConnected) {
-        await _reconnect();
-      }
-      _sessionId ??= await _client.newSession(_settings.cwd);
-      _settings.lastSessionId = _sessionId!;
-      await _settings.save();
+    final blocks = <Map<String, dynamic>>[];
+    final textParts = <String>[];
 
-      final stop = await _client.prompt(_sessionId!, text);
-      _setStatus('Turn selesai ($stop)');
-    } on AcpException catch (e) {
-      _setStatus(e.message, isError: true);
-      _entries.add(_InfoMsg('⚠ ${e.message}', isError: true));
+    for (final a in pending) {
+      if (a.isImage && a.bytes != null) {
+        blocks.add({
+          'type': 'image',
+          'data': base64Encode(a.bytes!),
+          'mimeType': a.mime,
+        });
+      } else if (a.bytes != null && _isTextLike(a.ext)) {
+        final content = utf8.decode(a.bytes!, allowMalformed: true);
+        final clipped = content.length > 12000 ? content.substring(0, 12000) + '\n...[dipotong]' : content;
+        textParts.add('Lampiran file: ${a.name}\n```\n$clipped\n```');
+      } else {
+        textParts.add('Lampiran file: ${a.name} (${a.mime}) - isi tidak terkirim dari HP');
+      }
+    }
+
+    final combinedText = [
+      if (text.isNotEmpty) text,
+      if (textParts.isNotEmpty) textParts.join('\\n\\n'),
+    ].join('\\n\\n');
+
+    if (combinedText.isNotEmpty) {
+      blocks.add({'type': 'text', 'text': combinedText});
+    }
+    if (blocks.isEmpty) {
+      blocks.add({'type': 'text', 'text': '(lampiran)'});
+    }
+
+    String? error;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (!_client.isConnected) {
+          _setStatus(
+            attempt == 0 ? 'Menyambung...' : 'Koneksi putus - sambung ulang otomatis...',
+          );
+          await _reconnect();
+        }
+        if (!_client.isConnected) {
+          throw AcpException('Tidak bisa tersambung ke server');
+        }
+        _sessionId ??= await _client.newSession(_settings.cwd);
+        _settings.lastSessionId = _sessionId!;
+        await _settings.save();
+
+        final stop = await _client.prompt(_sessionId!, blocks);
+        _setStatus('Turn selesai ($stop)');
+        error = null;
+        break;
+      } on AcpException catch (e) {
+        error = e.message;
+        if (attempt == 1 || !_isConnectionError(error)) break;
+      } catch (e) {
+        error = '$e';
+        break;
+      }
+    }
+
+    if (error != null) {
+      _setStatus(error, isError: true);
+      _entries.add(_InfoMsg('⚠ $error', isError: true));
+      if (mounted) {
+        setState(() {
+          _attachments.insertAll(0, pending);
+        });
+      }
+    }
+    if (mounted) setState(() => _busy = false);
+    _scrollToBottom();
+  }
+
+  bool _isTextLike(String ext) {
+    const textExts = {'md', 'txt', 'csv', 'json', 'xml', 'html', 'log'};
+    return textExts.contains(ext);
+  }
+
+
+  bool _isConnectionError(String m) {
+    final s = m.toLowerCase();
+    return s.contains('terputus') ||
+        s.contains('terhubung') ||
+        s.contains('koneksi') ||
+        s.contains('socket') ||
+        s.contains('timeout');
+  }
+
+  Future<void> _pickAttachment() async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Foto / Screenshot'),
+              subtitle: const Text('Pilih gambar dari galeri'),
+              onTap: () => Navigator.pop(ctx, 'gallery'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Kamera'),
+              subtitle: const Text('Ambil foto baru'),
+              onTap: () => Navigator.pop(ctx, 'camera'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.attach_file_rounded),
+              title: const Text('File'),
+              subtitle: const Text('PDF, MD, TXT, DOC, Excel, dll'),
+              onTap: () => Navigator.pop(ctx, 'file'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !mounted) return;
+    try {
+      if (action == 'gallery' || action == 'camera') {
+        final x = await _picker.pickImage(
+          source: action == 'camera' ? ImageSource.camera : ImageSource.gallery,
+          maxWidth: 1600,
+          maxHeight: 1600,
+          imageQuality: 82,
+        );
+        if (x == null) return;
+        final bytes = await x.readAsBytes();
+        if (!mounted) return;
+        setState(() {
+          _attachments.add(_Attachment(
+            name: x.name,
+            path: x.path,
+            mime: _mimeFromName(x.name, x.mimeType),
+            bytes: bytes,
+            isImage: true,
+          ));
+        });
+        _setStatus('Gambar ditambahkan (${(bytes.length / 1024).round()} KB)');
+        return;
+      }
+
+      final files = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf', 'md', 'txt', 'csv', 'json', 'xml', 'html', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'log'],
+      );
+      if (files.isEmpty || !mounted) return;
+      for (final f in files) {
+        final name = f.name;
+        final path = f.path ?? name;
+        final ext = (name.contains('.') ? name.split('.').last : '').toLowerCase();
+        final isImage = ['png', 'jpg', 'jpeg', 'webp', 'gif'].contains(ext);
+        Uint8List? bytes;
+        if (f.path != null) {
+          bytes = await File(f.path!).readAsBytes();
+        }
+        final mime = _mimeFromName(name, isImage ? 'image/$ext' : null);
+        if (!mounted) return;
+        setState(() {
+          _attachments.add(_Attachment(
+            name: name,
+            path: path,
+            mime: isImage ? mime : _mimeForExt(ext),
+            bytes: bytes,
+            isImage: isImage,
+          ));
+        });
+      }
+      _setStatus('${files.length} file ditambahkan');
     } catch (e) {
-      _setStatus('Error: $e', isError: true);
-      _entries.add(_InfoMsg('⚠ $e', isError: true));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-      _scrollToBottom();
+      _setStatus('Gagal memilih file: $e', isError: true);
+    }
+  }
+
+  String _mimeFromName(String name, String? reported) {
+    if (reported != null && reported.startsWith('image/')) return reported;
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    return 'application/octet-stream';
+  }
+
+  String _mimeForExt(String ext) {
+    switch (ext) {
+      case 'pdf':
+        return 'application/pdf';
+      case 'md':
+      case 'txt':
+      case 'log':
+        return 'text/plain';
+      case 'json':
+        return 'application/json';
+      case 'csv':
+        return 'text/csv';
+      case 'html':
+        return 'text/html';
+      case 'xml':
+        return 'application/xml';
+      case 'doc':
+        return 'application/msword';
+      case 'docx':
+        return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      case 'xls':
+        return 'application/vnd.ms-excel';
+      case 'xlsx':
+        return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      case 'ppt':
+        return 'application/vnd.ms-powerpoint';
+      case 'pptx':
+        return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+      default:
+        return 'application/octet-stream';
     }
   }
 
@@ -359,32 +597,136 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    final selected = await showModalBottomSheet<AcpSessionInfo>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text('Riwayat sesi (${sessions.length})',
-                  style: Theme.of(ctx).textTheme.titleMedium),
-            ),
-            if (sessions.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('Belum ada sesi di server.'),
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) {
+        var local = List<AcpSessionInfo>.from(sessions);
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return SafeArea(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.72),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                      child: Text('Riwayat sesi ()',
+                          style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: Text('Geser ke kanan untuk hapus sesi.',
+                          style: Theme.of(ctx).textTheme.bodySmall?.copyWith(color: Theme.of(ctx).colorScheme.onSurfaceVariant)),
+                    ),
+                    if (local.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text('Belum ada sesi di server.'),
+                      ),
+                    ...local.map((s) => Dismissible(
+                          key: ValueKey('session-'),
+                          direction: DismissDirection.startToEnd,
+                          background: Container(
+                            alignment: Alignment.centerLeft,
+                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            color: Theme.of(ctx).colorScheme.errorContainer,
+                            child: Row(
+                              children: [
+                                Icon(Icons.delete_outline_rounded, color: Theme.of(ctx).colorScheme.onErrorContainer),
+                                const SizedBox(width: 8),
+                                Text('Hapus', style: TextStyle(color: Theme.of(ctx).colorScheme.onErrorContainer, fontWeight: FontWeight.w600)),
+                              ],
+                            ),
+                          ),
+                          confirmDismiss: (_) async {
+                            try {
+                              await _client.deleteSession(s.sessionId);
+                            } catch (_) {
+                              // kalau server tidak support delete, tetap hapus dari daftar lokal
+                            }
+                            setModalState(() {
+                              local.removeWhere((x) => x.sessionId == s.sessionId);
+                            });
+                            if (_sessionId == s.sessionId && mounted) {
+                              setState(() {
+                                _sessionId = null;
+                                _entries.clear();
+                                _status = 'Sesi dihapus dari riwayat';
+                              });
+                              _settings.lastSessionId = '';
+                              await _settings.save();
+                            }
+                            return true;
+                          },
+                          onDismissed: (_) {},
+                          child: ListTile(
+                            leading: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                            ),
+                            title: Text(s.title ?? s.sessionId, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            subtitle: Text(
+                              s.updatedAt ?? s.cwd,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: _sessionId == s.sessionId
+                                ? Icon(Icons.check_circle_rounded, color: Theme.of(ctx).colorScheme.primary, size: 18)
+                                : const Icon(Icons.chevron_left_rounded, size: 18),
+                            onTap: () => Navigator.pop(ctx, s),
+                          ),
+                        )),
+                    const SizedBox(height: 8),
+                  ],
+                ),
               ),
-            ...sessions.map((s) => ListTile(
-                  leading: const Icon(Icons.forum_outlined),
-                  title: Text(s.title ?? s.sessionId),
-                  subtitle: Text(s.updatedAt ?? s.cwd),
-                  onTap: () => Navigator.pop(ctx, s),
-                )),
-          ],
-        ),
-      ),
+            );
+          },
+        );
+      },
     );
+
+    if (selected == null || !mounted) return;
+    if (_sessionId == selected.sessionId && _entries.isNotEmpty) return;
+
+    if (!_client.supportsLoadSession) {
+      _setStatus('Server tidak mendukung memuat sesi lama (loadSession)', isError: true);
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _status = 'Memuat riwayat sesi...';
+      _entries.clear();
+      _sessionId = selected.sessionId;
+    });
+
+    try {
+      await _client.loadSession(selected.sessionId, selected.cwd.isNotEmpty ? selected.cwd : _settings.cwd);
+      _settings.lastSessionId = selected.sessionId;
+      await _settings.save();
+      if (!mounted) return;
+      setState(() {
+        _status = 'Sesi dimuat: ';
+      });
+      _scrollToBottom();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _entries.add(_InfoMsg('Gagal memuat sesi: $e', isError: true));
+        _status = 'Gagal memuat sesi';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _openSettings() async {
@@ -402,7 +744,7 @@ class _ChatScreenState extends State<ChatScreen> {
   // ---------------------------------------------------------------------------
 
   Color _statusColor() {
-    if (_client.isConnected) return Colors.greenAccent;
+    if (_client.isConnected) return const Color(0xFF7EE081);
     if (_connecting) return Colors.orangeAccent;
     return Colors.redAccent;
   }
@@ -412,12 +754,44 @@ class _ChatScreenState extends State<ChatScreen> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
+        titleSpacing: 12,
         title: Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.circle, size: 10, color: _statusColor()),
-            const SizedBox(width: 8),
-            Flexible(child: Text('Goose Mobile', overflow: TextOverflow.ellipsis)),
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primaryContainer,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Center(child: Text('🦆', style: TextStyle(fontSize: 18))),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Goose Mobile', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                  Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(color: _statusColor(), shape: BoxShape.circle),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          _client.isConnected ? 'Terhubung' : (_connecting ? 'Menyambung' : 'Offline'),
+                          style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
         actions: [
@@ -445,67 +819,433 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       body: Column(
         children: [
-          Material(
-            color: theme.colorScheme.surfaceContainerHighest,
-            child: SizedBox(
-              width: double.infinity,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                child: Text(_status, style: theme.textTheme.bodySmall),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.45),
+              border: Border(
+                bottom: BorderSide(color: theme.colorScheme.outlineVariant.withOpacity(0.35)),
               ),
+            ),
+            child: Text(
+              _status,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
           Expanded(
             child: _entries.isEmpty
-                ? Center(
-                    child: Text(
-                      _sessionId == null
-                          ? 'Mulai chat dengan goose 🦆\nSemua dieksekusi di server VM kamu.'
-                          : 'Memuat sesi...',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                  )
+                ? _buildEmptyState(theme)
                 : ListView.builder(
                     controller: _scroll,
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
                     itemCount: _entries.length,
                     itemBuilder: (context, i) => _buildEntry(_entries[i]),
                   ),
           ),
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-              child: Row(
+          _buildComposer(theme),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(ThemeData theme) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 72,
+              height: 72,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primaryContainer.withOpacity(0.5),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: const Center(child: Text('🦆', style: TextStyle(fontSize: 36))),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              _sessionId == null ? 'Mulai chat dengan Goose' : 'Memuat sesi...',
+              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Hasil chat tampil rapi: markdown, diagram alur, link, PDF, Word, Excel, dan PPT bisa dibuka langsung.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildComposer(ThemeData theme) {
+    return SafeArea(
+      top: false,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          border: Border(
+            top: BorderSide(color: theme.colorScheme.outlineVariant.withOpacity(0.25)),
+          ),
+        ),
+        child: Container(
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.45),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.25)),
+          ),
+          padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_attachments.isNotEmpty) _buildPendingAttachments(theme),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
+                  IconButton(
+                    tooltip: 'Lampirkan file / foto',
+                    onPressed: _busy || _connecting ? null : _pickAttachment,
+                    icon: Icon(Icons.attach_file_rounded, color: theme.colorScheme.primary),
+                    visualDensity: VisualDensity.compact,
+                  ),
                   Expanded(
                     child: TextField(
                       controller: _input,
                       minLines: 1,
-                      maxLines: 5,
+                      maxLines: 6,
                       enabled: !_connecting,
+                      textInputAction: TextInputAction.newline,
                       decoration: const InputDecoration(
-                        hintText: 'Prompt untuk goose...',
-                        border: OutlineInputBorder(),
+                        hintText: 'Tulis prompt untuk Goose...',
+                        border: InputBorder.none,
                         isDense: true,
-                        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 10),
                       ),
-                      onSubmitted: (_) => _send(),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   _busy
                       ? IconButton.filled(
                           tooltip: 'Stop',
                           onPressed: _stop,
-                          icon: const Icon(Icons.stop),
+                          icon: const Icon(Icons.stop_rounded),
                         )
                       : IconButton.filled(
                           tooltip: 'Kirim',
                           onPressed: _connecting ? null : _send,
-                          icon: const Icon(Icons.send),
+                          icon: const Icon(Icons.arrow_upward_rounded),
                         ),
                 ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPendingAttachments(ThemeData theme) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, right: 4, bottom: 8),
+      child: SizedBox(
+        width: double.infinity,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: _attachments.asMap().entries.map((entry) {
+              final i = entry.key;
+              final a = entry.value;
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: a.isImage ? 72 : 160,
+                      height: 72,
+                      padding: a.isImage ? EdgeInsets.zero : const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.35)),
+                      ),
+                      child: a.isImage && a.bytes != null
+                          ? ClipRRect(
+                              borderRadius: BorderRadius.circular(14),
+                              child: Image.memory(a.bytes!, fit: BoxFit.cover),
+                            )
+                          : Row(
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: theme.colorScheme.primaryContainer.withOpacity(0.6),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Icon(_fileIcon(a.ext), size: 18, color: theme.colorScheme.primary),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(a.name, maxLines: 2, overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w600)),
+                                      const SizedBox(height: 2),
+                                      Text(a.ext.toUpperCase(), style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+                    Positioned(
+                      top: -6,
+                      right: -6,
+                      child: InkWell(
+                        onTap: () => setState(() => _attachments.removeAt(i)),
+                        child: Container(
+                          width: 22,
+                          height: 22,
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surfaceContainerHighest,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.4)),
+                          ),
+                          child: const Icon(Icons.close_rounded, size: 14),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  IconData _fileIcon(String ext) {
+    switch (ext) {
+      case 'pdf':
+        return Icons.picture_as_pdf_outlined;
+      case 'md':
+      case 'txt':
+      case 'log':
+        return Icons.notes_rounded;
+      case 'doc':
+      case 'docx':
+        return Icons.description_outlined;
+      case 'xls':
+      case 'xlsx':
+      case 'csv':
+        return Icons.table_chart_outlined;
+      case 'ppt':
+      case 'pptx':
+        return Icons.slideshow_outlined;
+      case 'html':
+      case 'xml':
+      case 'json':
+        return Icons.code_rounded;
+      default:
+        return Icons.insert_drive_file_outlined;
+    }
+  }
+
+  Widget _buildEntry(_Entry e) {
+    if (e is _UserMsg) return _buildUserBubble(e);
+    if (e is _AssistantMsg) return _buildAssistantBubble(e);
+    if (e is _ThoughtMsg) return _buildThought(e);
+    if (e is _ToolEntry) return _buildToolEntry(e);
+    if (e is _InfoMsg) return _buildInfo(e);
+    return const SizedBox.shrink();
+  }
+
+  Widget _buildUserBubble(_UserMsg e) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 10),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Flexible(
+            child: GestureDetector(
+              onLongPress: () => _copyText(e.text),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                constraints: const BoxConstraints(maxWidth: 560),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primaryContainer,
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(18),
+                    topRight: Radius.circular(18),
+                    bottomLeft: Radius.circular(18),
+                    bottomRight: Radius.circular(6),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (e.attachments.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: e.attachments.map((a) {
+                            if (a.isImage && a.bytes != null) {
+                              return ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: Image.memory(a.bytes!, width: 160, height: 120, fit: BoxFit.cover, gaplessPlayback: true),
+                              );
+                            }
+                            return Container(
+                              constraints: const BoxConstraints(maxWidth: 220),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.surface.withOpacity(0.35),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: theme.colorScheme.onPrimaryContainer.withOpacity(0.12)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(_fileIcon(a.ext), size: 16, color: theme.colorScheme.onPrimaryContainer),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      a.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onPrimaryContainer),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    if (e.text.isNotEmpty)
+                      SelectableText(
+                        e.text,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onPrimaryContainer,
+                          height: 1.45,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          CircleAvatar(
+            radius: 14,
+            backgroundColor: theme.colorScheme.secondaryContainer.withOpacity(0.8),
+            child: Icon(Icons.person_outline_rounded, size: 16, color: theme.colorScheme.onSecondaryContainer),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAssistantBubble(_AssistantMsg e) {
+    final theme = Theme.of(context);
+    final links = extractUrls(e.text);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            margin: const EdgeInsets.only(top: 2),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primaryContainer.withOpacity(0.8),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Center(child: Text('??', style: TextStyle(fontSize: 15))),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: GestureDetector(
+              onLongPress: () => _copyText(e.text),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHigh.withOpacity(0.9),
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(6),
+                    topRight: Radius.circular(18),
+                    bottomLeft: Radius.circular(18),
+                    bottomRight: Radius.circular(18),
+                  ),
+                  border: Border.all(
+                    color: theme.colorScheme.outlineVariant.withOpacity(0.28),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          'Goose',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const Spacer(),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => _copyText(e.text),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
+                            child: Icon(Icons.content_copy_rounded,
+                                size: 15, color: theme.colorScheme.onSurfaceVariant.withOpacity(0.7)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    MarkdownWithDiagrams(text: e.text),
+                    if (links.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Divider(height: 1, color: theme.colorScheme.outlineVariant.withOpacity(0.3)),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Link & file',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.2,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: links.map((u) => _buildLinkChip(u)).toList(),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -514,101 +1254,230 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  Widget _buildEntry(_Entry e) {
+  Widget _buildLinkChip(String url) {
     final theme = Theme.of(context);
-    if (e is _UserMsg) {
-      return Align(
-        alignment: Alignment.centerRight,
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 4),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          constraints: const BoxConstraints(maxWidth: 320),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.primaryContainer,
-            borderRadius: BorderRadius.circular(16),
+    final label = labelForUrl(url);
+    return ActionChip(
+      avatar: Icon(iconForUrl(url), size: 16, color: theme.colorScheme.primary),
+      label: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 220),
+        child: Text(label, overflow: TextOverflow.ellipsis),
+      ),
+      tooltip: url,
+      onPressed: () => _showLinkActions(url),
+      side: BorderSide(color: theme.colorScheme.outlineVariant.withOpacity(0.4)),
+      backgroundColor: theme.colorScheme.surfaceContainerHighest.withOpacity(0.35),
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+  }
+
+  void _showLinkActions(String url) {
+    final kind = classifyUrl(url);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Buka link', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Text(url, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                const SizedBox(height: 14),
+                if (kind == LinkKind.pdf)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.picture_as_pdf_outlined),
+                    title: const Text('Buka PDF (viewer offline)'),
+                    subtitle: const Text('Unduh + tampil tajam, jalan untuk IP lokal maupun tunnel'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      openPdfLocally(context, url);
+                    },
+                  ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.download_rounded),
+                  title: const Text('Unduh & simpan / bagikan'),
+                  subtitle: Text(kind == LinkKind.office
+                      ? 'Simpan ke HP, buka dengan app Office (WPS/Word)'
+                      : 'Simpan file ke HP atau kirim ke aplikasi lain'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    downloadAndShare(context, url);
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(iconForUrl(url)),
+                  title: Text(kind == LinkKind.web ? 'Buka di tampilan web' : 'Buka di viewer'),
+                  subtitle: Text(kind == LinkKind.office
+                      ? 'Dokumen Office (Word/Excel/PPT) dibuka via viewer'
+                      : kind == LinkKind.pdf
+                          ? 'PDF dibuka di viewer dalam aplikasi'
+                          : 'Buka halaman web di dalam aplikasi'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    openSmartLink(context, url);
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.open_in_browser_rounded),
+                  title: const Text('Buka di browser'),
+                  subtitle: const Text('Gunakan browser / aplikasi default di HP'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    openExternally(context, url);
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.content_copy_rounded),
+                  title: const Text('Salin link'),
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    await Clipboard.setData(ClipboardData(text: url));
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Link disalin')),
+                      );
+                    }
+                  },
+                ),
+              ],
+            ),
           ),
-          child: Text(e.text),
+        );
+      },
+    );
+  }
+
+  Widget _buildThought(_ThoughtMsg e) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(left: 38, top: 2, bottom: 8),
+      child: Container(
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.35),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.2)),
         ),
-      );
-    }
-    if (e is _AssistantMsg) {
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 4),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          constraints: const BoxConstraints(maxWidth: 340),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: SelectableText(e.text),
-        ),
-      );
-    }
-    if (e is _ThoughtMsg) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
         child: Theme(
           data: theme.copyWith(dividerColor: Colors.transparent),
           child: ExpansionTile(
-            tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-            childrenPadding: const EdgeInsets.only(left: 16, right: 16, bottom: 8),
-            leading: const Icon(Icons.psychology_outlined, size: 18),
-            title: Text('berpikir...', style: theme.textTheme.bodySmall),
-            children: [SelectableText(e.text, style: theme.textTheme.bodySmall)],
+            dense: true,
+            tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+            childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+            leading: Icon(Icons.psychology_outlined, size: 18, color: theme.colorScheme.secondary),
+            title: Text(
+              'Proses berpikir',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            children: [
+              SelectableText(
+                e.text,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  height: 1.45,
+                ),
+              ),
+            ],
           ),
         ),
-      );
-    }
-    if (e is _ToolEntry) {
-      final c = e.call;
-      final icon = switch (c.status) {
-        'completed' => Icons.check_circle,
-        'failed' || 'canceled' || 'cancelled' => Icons.error_outline,
-        _ => Icons.sync,
-      };
-      final color = switch (c.status) {
-        'completed' => Colors.greenAccent,
-        'failed' || 'canceled' || 'cancelled' => Colors.redAccent,
-        _ => Colors.orangeAccent,
-      };
-      return Container(
-        margin: const EdgeInsets.symmetric(vertical: 2),
+      ),
+    );
+  }
+
+  Widget _buildToolEntry(_ToolEntry e) {
+    final theme = Theme.of(context);
+    final c = e.call;
+    final icon = switch (c.status) {
+      'completed' => Icons.check_circle_rounded,
+      'failed' || 'canceled' || 'cancelled' => Icons.error_rounded,
+      _ => Icons.sync_rounded,
+    };
+    final color = switch (c.status) {
+      'completed' => const Color(0xFF7EE081),
+      'failed' || 'canceled' || 'cancelled' => Colors.redAccent,
+      _ => Colors.orangeAccent,
+    };
+    final label = switch (c.status) {
+      'completed' => 'selesai',
+      'failed' => 'gagal',
+      'canceled' || 'cancelled' => 'batal',
+      _ => 'berjalan',
+    };
+    return Padding(
+      padding: const EdgeInsets.only(left: 38, top: 2, bottom: 6),
+      child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          border: Border.all(color: theme.dividerColor),
-          borderRadius: BorderRadius.circular(12),
+          color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.3),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.2)),
         ),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 16, color: color),
             const SizedBox(width: 8),
-            Flexible(
+            Expanded(
               child: Text(
                 c.title ?? c.name ?? c.toolCallId,
-                style: theme.textTheme.bodySmall,
+                style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            const SizedBox(width: 6),
-            Text('· ${c.status}', style: theme.textTheme.labelSmall),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: color.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w600),
+              ),
+            ),
           ],
         ),
-      );
-    }
-    if (e is _InfoMsg) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+      ),
+    );
+  }
+
+  Widget _buildInfo(_InfoMsg e) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+      child: Center(
         child: Text(
           e.text,
+          textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(
-            color: e.isError ? theme.colorScheme.error : theme.hintColor,
+            color: e.isError ? theme.colorScheme.error : theme.colorScheme.onSurfaceVariant,
           ),
         ),
-      );
-    }
-    return const SizedBox.shrink();
+      ),
+    );
+  }
+
+  Future<void> _copyText(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Teks disalin'), duration: Duration(seconds: 1)),
+    );
   }
 }
+
+

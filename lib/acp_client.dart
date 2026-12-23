@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 /// Minimal ACP (Agent Client Protocol) client over WebSocket / JSON-RPC 2.0.
@@ -135,7 +136,21 @@ class AcpClient {
 
   Future<void> connect(String socketUrl) async {
     await disconnect();
-    final channel = WebSocketChannel.connect(Uri.parse(socketUrl));
+    // IOWebSocketChannel (dart:io) dengan keepalive:
+    // - pingInterval 25 dtk: WS ping berkala -> koneksi idle TIDAK dibunuh
+    //   Cloudflare/proxy (penyebab "konek tapi text tidak tampil": koneksi
+    //   mati diam-diam saat user mengetik, prompt terkirim ke koneksi mati),
+    //   plus koneksi mati terdeteksi < 1 menit.
+    // - connectTimeout 20 dtk: gagal cepat saat host salah / tunnel mati
+    //   (dulu: menggantung lalu error 'Koneksi terputus' yang menyesatkan).
+    final channel = IOWebSocketChannel.connect(
+      Uri.parse(socketUrl),
+      pingInterval: const Duration(seconds: 25),
+      connectTimeout: const Duration(seconds: 20),
+    );
+    // `ready` menunggu handshake selesai; tanpa ini connect() dianggap sukses
+    // walau server tidak terjangkau dan error baru muncul di initialize().
+    await channel.ready;
     _channel = channel;
     _sub = channel.stream.listen(
       _onData,
@@ -144,7 +159,12 @@ class AcpClient {
         _cleanup();
       },
       onDone: () {
-        onLog?.call('Koneksi tertutup oleh server');
+        final code = channel.closeCode;
+        final reason = channel.closeReason ?? '';
+        onLog?.call(
+          'Koneksi tertutup oleh server'
+          '${code != null ? ' (code $code${reason.isNotEmpty ? ': $reason' : ''})' : ''}',
+        );
         _cleanup();
       },
     );
@@ -343,16 +363,20 @@ class AcpClient {
   }
 
   /// Send a prompt; resolves when the turn finishes (stopReason).
+  /// [blocks] = ACP content blocks: teks `{'type':'text','text':...}` dan/atau
+  /// gambar `{'type':'image','data':<base64>,'mimeType':'image/png'}`.
   /// Streaming output arrives via onAgentText / onToolCall.
-  Future<String> prompt(String sessionId, String text) async {
+  Future<String> prompt(String sessionId, List<Map<String, dynamic>> blocks) async {
     final res = await _request('session/prompt', {
       'sessionId': sessionId,
-      'prompt': [
-        {'type': 'text', 'text': text},
-      ],
+      'prompt': blocks,
     });
     return res is Map ? (res['stopReason']?.toString() ?? '') : '';
   }
 
   void cancel(String sessionId) => _notify('session/cancel', {'sessionId': sessionId});
+
+  Future<void> deleteSession(String sessionId) async {
+    await _request('session/delete', {'sessionId': sessionId});
+  }
 }
