@@ -360,6 +360,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final text = _input.text.trim();
     if ((text.isEmpty && _attachments.isEmpty) || _busy || _connecting) return;
     _input.clear();
+    // Keyboard otomatis disembunyikan setelah prompt dikirim.
+    FocusManager.instance.primaryFocus?.unfocus();
 
     final pending = List<_Attachment>.from(_attachments);
     setState(() {
@@ -894,7 +896,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Goose Mobile',
+                    'Goose Aye',
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   ),
                   Row(
@@ -976,11 +978,20 @@ class _ChatScreenState extends State<ChatScreen> {
           Expanded(
             child: _entries.isEmpty
                 ? _buildEmptyState(theme)
-                : ListView.builder(
-                    controller: _scroll,
-                    padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
-                    itemCount: _entries.length,
-                    itemBuilder: (context, i) => _buildEntry(_entries[i]),
+                // Keyboard otomatis disembunyikan saat chat digeser (drag) pakai jari.
+                : NotificationListener<ScrollUpdateNotification>(
+                    onNotification: (notification) {
+                      if (notification.dragDetails != null) {
+                        FocusManager.instance.primaryFocus?.unfocus();
+                      }
+                      return false;
+                    },
+                    child: ListView.builder(
+                      controller: _scroll,
+                      padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
+                      itemCount: _entries.length,
+                      itemBuilder: (context, i) => _buildEntry(_entries[i]),
+                    ),
                   ),
           ),
           _buildComposer(theme),
