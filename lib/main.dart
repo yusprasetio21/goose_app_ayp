@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -17,11 +17,11 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   // Kalau ada widget error, tampilkan di layar — jangan layar hitam.
   ErrorWidget.builder = (details) => Scaffold(
-        body: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text('Error UI:\n${details.exception}'),
-        ),
-      );
+    body: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Text('Error UI:\n${details.exception}'),
+    ),
+  );
   runApp(const GooseMobileApp());
 }
 
@@ -39,12 +39,14 @@ class _GooseMobileAppState extends State<GooseMobileApp> {
   void initState() {
     super.initState();
     // UI tampil dulu; settings dimuat belakangan (aman utk emulator lama).
-    Settings.load().then((s) {
-      if (mounted) setState(() => _settings = s);
-    }).onError((Object e, StackTrace st) {
-      // Prefs gagal (emulator tua dsb.) -> pakai default, jangan layar hitam.
-      if (mounted) setState(() => _settings = Settings());
-    });
+    Settings.load()
+        .then((s) {
+          if (mounted) setState(() => _settings = s);
+        })
+        .onError((Object e, StackTrace st) {
+          // Prefs gagal (emulator tua dsb.) -> pakai default, jangan layar hitam.
+          if (mounted) setState(() => _settings = Settings());
+        });
   }
 
   @override
@@ -66,7 +68,9 @@ class _GooseMobileAppState extends State<GooseMobileApp> {
           surfaceTintColor: Colors.transparent,
           elevation: 0,
         ),
-        snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
+        snackBarTheme: const SnackBarThemeData(
+          behavior: SnackBarBehavior.floating,
+        ),
       ),
       home: _settings == null
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
@@ -96,7 +100,8 @@ class _Attachment {
   final String mime;
   final Uint8List? bytes;
   final bool isImage;
-  String get ext => name.contains('.') ? name.split('.').last.toLowerCase() : '';
+  String get ext =>
+      name.contains('.') ? name.split('.').last.toLowerCase() : '';
 }
 
 class _UserMsg extends _Entry {
@@ -164,11 +169,13 @@ class _ChatScreenState extends State<ChatScreen> {
     _client.onUserMessageChunk = _onUserMessageChunk;
     _client.onToolCall = _onToolCall;
     _client.onPermissionRequest = _onPermissionRequest;
-    _client.onLog = (msg, {isError = false}) => _setStatus(msg, isError: isError);
+    _client.onLog = (msg, {isError = false}) =>
+        _setStatus(msg, isError: isError);
     _client.onDisconnected = () {
       if (mounted) {
         setState(() {
-          _status = 'Terputus — tarik ke bawah / tekan ikon untuk sambung ulang';
+          _status =
+              'Terputus — tarik ke bawah / tekan ikon untuk sambung ulang';
         });
       }
     };
@@ -194,7 +201,10 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() => _status = s);
     if (isError) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(s), backgroundColor: Theme.of(context).colorScheme.error),
+        SnackBar(
+          content: Text(s),
+          backgroundColor: Theme.of(context).colorScheme.error,
+        ),
       );
     }
   }
@@ -228,7 +238,9 @@ class _ChatScreenState extends State<ChatScreen> {
       final caps = <String>[];
       if (_client.supportsLoadSession) caps.add('resume');
       if (_client.supportsSessionList) caps.add('riwayat');
-      _setStatus('Terhubung ✓  ${caps.isNotEmpty ? "[${caps.join(", ")}]" : ""}');
+      _setStatus(
+        'Terhubung ✓  ${caps.isNotEmpty ? "[${caps.join(", ")}]" : ""}',
+      );
 
       final last = _settings.lastSessionId;
       if (last.isNotEmpty && _client.supportsLoadSession) {
@@ -322,7 +334,10 @@ class _ChatScreenState extends State<ChatScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('goose minta izin'),
         content: Text(
-          req.toolTitle ?? (req.toolKind != null ? 'Operasi: ${req.toolKind}' : 'Operasi tool'),
+          req.toolTitle ??
+              (req.toolKind != null
+                  ? 'Operasi: ${req.toolKind}'
+                  : 'Operasi tool'),
         ),
         actions: [
           TextButton(
@@ -366,10 +381,14 @@ class _ChatScreenState extends State<ChatScreen> {
         });
       } else if (a.bytes != null && _isTextLike(a.ext)) {
         final content = utf8.decode(a.bytes!, allowMalformed: true);
-        final clipped = content.length > 12000 ? content.substring(0, 12000) + '\n...[dipotong]' : content;
+        final clipped = content.length > 12000
+            ? content.substring(0, 12000) + '\n...[dipotong]'
+            : content;
         textParts.add('Lampiran file: ${a.name}\n```\n$clipped\n```');
       } else {
-        textParts.add('Lampiran file: ${a.name} (${a.mime}) - isi tidak terkirim dari HP');
+        textParts.add(
+          'Lampiran file: ${a.name} (${a.mime}) - isi tidak terkirim dari HP',
+        );
       }
     }
 
@@ -390,7 +409,9 @@ class _ChatScreenState extends State<ChatScreen> {
       try {
         if (!_client.isConnected) {
           _setStatus(
-            attempt == 0 ? 'Menyambung...' : 'Koneksi putus - sambung ulang otomatis...',
+            attempt == 0
+                ? 'Menyambung...'
+                : 'Koneksi putus - sambung ulang otomatis...',
           );
           await _reconnect();
         }
@@ -431,7 +452,6 @@ class _ChatScreenState extends State<ChatScreen> {
     const textExts = {'md', 'txt', 'csv', 'json', 'xml', 'html', 'log'};
     return textExts.contains(ext);
   }
-
 
   bool _isConnectionError(String m) {
     final s = m.toLowerCase();
@@ -485,27 +505,50 @@ class _ChatScreenState extends State<ChatScreen> {
         final bytes = await x.readAsBytes();
         if (!mounted) return;
         setState(() {
-          _attachments.add(_Attachment(
-            name: x.name,
-            path: x.path,
-            mime: _mimeFromName(x.name, x.mimeType),
-            bytes: bytes,
-            isImage: true,
-          ));
+          _attachments.add(
+            _Attachment(
+              name: x.name,
+              path: x.path,
+              mime: _mimeFromName(x.name, x.mimeType),
+              bytes: bytes,
+              isImage: true,
+            ),
+          );
         });
         _setStatus('Gambar ditambahkan (${(bytes.length / 1024).round()} KB)');
         return;
       }
 
-      final files = await FilePicker.platform.pickFiles(
+      final files = await FilePicker.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf', 'md', 'txt', 'csv', 'json', 'xml', 'html', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'log'],
+        allowedExtensions: [
+          'png',
+          'jpg',
+          'jpeg',
+          'webp',
+          'gif',
+          'pdf',
+          'md',
+          'txt',
+          'csv',
+          'json',
+          'xml',
+          'html',
+          'doc',
+          'docx',
+          'xls',
+          'xlsx',
+          'ppt',
+          'pptx',
+          'log',
+        ],
       );
       if (files.isEmpty || !mounted) return;
       for (final f in files) {
         final name = f.name;
         final path = f.path ?? name;
-        final ext = (name.contains('.') ? name.split('.').last : '').toLowerCase();
+        final ext = (name.contains('.') ? name.split('.').last : '')
+            .toLowerCase();
         final isImage = ['png', 'jpg', 'jpeg', 'webp', 'gif'].contains(ext);
         Uint8List? bytes;
         if (f.path != null) {
@@ -514,13 +557,15 @@ class _ChatScreenState extends State<ChatScreen> {
         final mime = _mimeFromName(name, isImage ? 'image/$ext' : null);
         if (!mounted) return;
         setState(() {
-          _attachments.add(_Attachment(
-            name: name,
-            path: path,
-            mime: isImage ? mime : _mimeForExt(ext),
-            bytes: bytes,
-            isImage: isImage,
-          ));
+          _attachments.add(
+            _Attachment(
+              name: name,
+              path: path,
+              mime: isImage ? mime : _mimeForExt(ext),
+              bytes: bytes,
+              isImage: isImage,
+            ),
+          );
         });
       }
       _setStatus('${files.length} file ditambahkan');
@@ -585,8 +630,10 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
     if (!_client.supportsSessionList) {
-      _setStatus('Server tidak mendukung session/list (capability tidak diiklankan)',
-          isError: true);
+      _setStatus(
+        'Server tidak mendukung session/list (capability tidak diiklankan)',
+        isError: true,
+      );
       return;
     }
     List<AcpSessionInfo> sessions = [];
@@ -607,83 +654,150 @@ class _ChatScreenState extends State<ChatScreen> {
           builder: (ctx, setModalState) {
             return SafeArea(
               child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.72),
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.72,
+                ),
                 child: ListView(
                   shrinkWrap: true,
                   children: [
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                      child: Text('Riwayat sesi ()',
-                          style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                      child: Text(
+                        'Riwayat sesi (${local.length})',
+                        style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                      child: Text('Geser ke kanan untuk hapus sesi.',
-                          style: Theme.of(ctx).textTheme.bodySmall?.copyWith(color: Theme.of(ctx).colorScheme.onSurfaceVariant)),
+                      child: Text(
+                        'Geser ke kanan untuk hapus sesi.',
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
                     ),
                     if (local.isEmpty)
                       const Padding(
                         padding: EdgeInsets.all(16),
                         child: Text('Belum ada sesi di server.'),
                       ),
-                    ...local.map((s) => Dismissible(
-                          key: ValueKey('session-'),
-                          direction: DismissDirection.startToEnd,
-                          background: Container(
-                            alignment: Alignment.centerLeft,
-                            padding: const EdgeInsets.symmetric(horizontal: 20),
-                            color: Theme.of(ctx).colorScheme.errorContainer,
-                            child: Row(
-                              children: [
-                                Icon(Icons.delete_outline_rounded, color: Theme.of(ctx).colorScheme.onErrorContainer),
-                                const SizedBox(width: 8),
-                                Text('Hapus', style: TextStyle(color: Theme.of(ctx).colorScheme.onErrorContainer, fontWeight: FontWeight.w600)),
-                              ],
-                            ),
-                          ),
-                          confirmDismiss: (_) async {
-                            try {
-                              await _client.deleteSession(s.sessionId);
-                            } catch (_) {
-                              // kalau server tidak support delete, tetap hapus dari daftar lokal
-                            }
-                            setModalState(() {
-                              local.removeWhere((x) => x.sessionId == s.sessionId);
-                            });
-                            if (_sessionId == s.sessionId && mounted) {
-                              setState(() {
-                                _sessionId = null;
-                                _entries.clear();
-                                _status = 'Sesi dihapus dari riwayat';
-                              });
-                              _settings.lastSessionId = '';
-                              await _settings.save();
-                            }
-                            return true;
-                          },
-                          onDismissed: (_) {},
-                          child: ListTile(
-                            leading: Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(10),
+                    ...local.map(
+                      (s) => Dismissible(
+                        key: ValueKey('session-${s.sessionId}'),
+                        direction: DismissDirection.startToEnd,
+                        background: Container(
+                          alignment: Alignment.centerLeft,
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          color: Theme.of(ctx).colorScheme.errorContainer,
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.delete_outline_rounded,
+                                color: Theme.of(
+                                  ctx,
+                                ).colorScheme.onErrorContainer,
                               ),
-                              child: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
-                            ),
-                            title: Text(s.title ?? s.sessionId, maxLines: 1, overflow: TextOverflow.ellipsis),
-                            subtitle: Text(
-                              s.updatedAt ?? s.cwd,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            trailing: _sessionId == s.sessionId
-                                ? Icon(Icons.check_circle_rounded, color: Theme.of(ctx).colorScheme.primary, size: 18)
-                                : const Icon(Icons.chevron_left_rounded, size: 18),
-                            onTap: () => Navigator.pop(ctx, s),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Hapus',
+                                style: TextStyle(
+                                  color: Theme.of(
+                                    ctx,
+                                  ).colorScheme.onErrorContainer,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
                           ),
-                        )),
+                        ),
+                        confirmDismiss: (_) async {
+                          try {
+                            await _client
+                                .deleteSession(s.sessionId)
+                                .timeout(const Duration(seconds: 15));
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Sesi dihapus dari server'),
+                                  duration: Duration(seconds: 2),
+                                ),
+                              );
+                            }
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Gagal hapus sesi: $e - sesi tetap di daftar',
+                                  ),
+                                  backgroundColor: Theme.of(
+                                    ctx,
+                                  ).colorScheme.error,
+                                ),
+                              );
+                            }
+                            return false; // jangan hilang palsu dari tampilan
+                          }
+                          if (ctx.mounted) {
+                            setModalState(() {
+                              local.removeWhere(
+                                (x) => x.sessionId == s.sessionId,
+                              );
+                            });
+                          }
+                          if (_sessionId == s.sessionId && mounted) {
+                            setState(() {
+                              _sessionId = null;
+                              _entries.clear();
+                              _status = 'Sesi dihapus dari riwayat';
+                            });
+                            _settings.lastSessionId = '';
+                            await _settings.save();
+                          }
+                          return true;
+                        },
+                        onDismissed: (_) {},
+                        child: ListTile(
+                          leading: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: Theme.of(
+                                ctx,
+                              ).colorScheme.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(
+                              Icons.chat_bubble_outline_rounded,
+                              size: 18,
+                            ),
+                          ),
+                          title: Text(
+                            s.title ?? s.sessionId,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            s.updatedAt ?? s.cwd,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: _sessionId == s.sessionId
+                              ? Icon(
+                                  Icons.check_circle_rounded,
+                                  color: Theme.of(ctx).colorScheme.primary,
+                                  size: 18,
+                                )
+                              : const Icon(
+                                  Icons.chevron_left_rounded,
+                                  size: 18,
+                                ),
+                          onTap: () => Navigator.pop(ctx, s),
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 8),
                   ],
                 ),
@@ -698,7 +812,10 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_sessionId == selected.sessionId && _entries.isNotEmpty) return;
 
     if (!_client.supportsLoadSession) {
-      _setStatus('Server tidak mendukung memuat sesi lama (loadSession)', isError: true);
+      _setStatus(
+        'Server tidak mendukung memuat sesi lama (loadSession)',
+        isError: true,
+      );
       return;
     }
 
@@ -710,7 +827,10 @@ class _ChatScreenState extends State<ChatScreen> {
     });
 
     try {
-      await _client.loadSession(selected.sessionId, selected.cwd.isNotEmpty ? selected.cwd : _settings.cwd);
+      await _client.loadSession(
+        selected.sessionId,
+        selected.cwd.isNotEmpty ? selected.cwd : _settings.cwd,
+      );
       _settings.lastSessionId = selected.sessionId;
       await _settings.save();
       if (!mounted) return;
@@ -764,26 +884,38 @@ class _ChatScreenState extends State<ChatScreen> {
                 color: theme.colorScheme.primaryContainer,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Center(child: Text('🦆', style: TextStyle(fontSize: 18))),
+              child: const Center(
+                child: Text('🦆', style: TextStyle(fontSize: 18)),
+              ),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Goose Mobile', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                  const Text(
+                    'Goose Mobile',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
                   Row(
                     children: [
                       Container(
                         width: 7,
                         height: 7,
-                        decoration: BoxDecoration(color: _statusColor(), shape: BoxShape.circle),
+                        decoration: BoxDecoration(
+                          color: _statusColor(),
+                          shape: BoxShape.circle,
+                        ),
                       ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          _client.isConnected ? 'Terhubung' : (_connecting ? 'Menyambung' : 'Offline'),
-                          style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                          _client.isConnected
+                              ? 'Terhubung'
+                              : (_connecting ? 'Menyambung' : 'Offline'),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
@@ -823,14 +955,20 @@ class _ChatScreenState extends State<ChatScreen> {
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.45),
+              color: theme.colorScheme.surfaceContainerHighest.withOpacity(
+                0.45,
+              ),
               border: Border(
-                bottom: BorderSide(color: theme.colorScheme.outlineVariant.withOpacity(0.35)),
+                bottom: BorderSide(
+                  color: theme.colorScheme.outlineVariant.withOpacity(0.35),
+                ),
               ),
             ),
             child: Text(
               _status,
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
@@ -865,19 +1003,26 @@ class _ChatScreenState extends State<ChatScreen> {
                 color: theme.colorScheme.primaryContainer.withOpacity(0.5),
                 borderRadius: BorderRadius.circular(22),
               ),
-              child: const Center(child: Text('🦆', style: TextStyle(fontSize: 36))),
+              child: const Center(
+                child: Text('🦆', style: TextStyle(fontSize: 36)),
+              ),
             ),
             const SizedBox(height: 16),
             Text(
               _sessionId == null ? 'Mulai chat dengan Goose' : 'Memuat sesi...',
-              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
             Text(
               'Hasil chat tampil rapi: markdown, diagram alur, link, PDF, Word, Excel, dan PPT bisa dibuka langsung.',
               textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.5),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                height: 1.5,
+              ),
             ),
           ],
         ),
@@ -893,14 +1038,18 @@ class _ChatScreenState extends State<ChatScreen> {
         decoration: BoxDecoration(
           color: theme.colorScheme.surface,
           border: Border(
-            top: BorderSide(color: theme.colorScheme.outlineVariant.withOpacity(0.25)),
+            top: BorderSide(
+              color: theme.colorScheme.outlineVariant.withOpacity(0.25),
+            ),
           ),
         ),
         child: Container(
           decoration: BoxDecoration(
             color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.45),
             borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.25)),
+            border: Border.all(
+              color: theme.colorScheme.outlineVariant.withOpacity(0.25),
+            ),
           ),
           padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
           child: Column(
@@ -913,7 +1062,10 @@ class _ChatScreenState extends State<ChatScreen> {
                   IconButton(
                     tooltip: 'Lampirkan file / foto',
                     onPressed: _busy || _connecting ? null : _pickAttachment,
-                    icon: Icon(Icons.attach_file_rounded, color: theme.colorScheme.primary),
+                    icon: Icon(
+                      Icons.attach_file_rounded,
+                      color: theme.colorScheme.primary,
+                    ),
                     visualDensity: VisualDensity.compact,
                   ),
                   Expanded(
@@ -927,7 +1079,10 @@ class _ChatScreenState extends State<ChatScreen> {
                         hintText: 'Tulis prompt untuk Goose...',
                         border: InputBorder.none,
                         isDense: true,
-                        contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 10,
+                        ),
                       ),
                     ),
                   ),
@@ -971,11 +1126,17 @@ class _ChatScreenState extends State<ChatScreen> {
                     Container(
                       width: a.isImage ? 72 : 160,
                       height: 72,
-                      padding: a.isImage ? EdgeInsets.zero : const EdgeInsets.all(10),
+                      padding: a.isImage
+                          ? EdgeInsets.zero
+                          : const EdgeInsets.all(10),
                       decoration: BoxDecoration(
                         color: theme.colorScheme.surface,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.35)),
+                        border: Border.all(
+                          color: theme.colorScheme.outlineVariant.withOpacity(
+                            0.35,
+                          ),
+                        ),
                       ),
                       child: a.isImage && a.bytes != null
                           ? ClipRRect(
@@ -988,21 +1149,42 @@ class _ChatScreenState extends State<ChatScreen> {
                                   width: 34,
                                   height: 34,
                                   decoration: BoxDecoration(
-                                    color: theme.colorScheme.primaryContainer.withOpacity(0.6),
+                                    color: theme.colorScheme.primaryContainer
+                                        .withOpacity(0.6),
                                     borderRadius: BorderRadius.circular(10),
                                   ),
-                                  child: Icon(_fileIcon(a.ext), size: 18, color: theme.colorScheme.primary),
+                                  child: Icon(
+                                    _fileIcon(a.ext),
+                                    size: 18,
+                                    color: theme.colorScheme.primary,
+                                  ),
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Text(a.name, maxLines: 2, overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w600)),
+                                      Text(
+                                        a.name,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                      ),
                                       const SizedBox(height: 2),
-                                      Text(a.ext.toUpperCase(), style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                                      Text(
+                                        a.ext.toUpperCase(),
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color: theme
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                            ),
+                                      ),
                                     ],
                                   ),
                                 ),
@@ -1020,7 +1202,10 @@ class _ChatScreenState extends State<ChatScreen> {
                           decoration: BoxDecoration(
                             color: theme.colorScheme.surfaceContainerHighest,
                             shape: BoxShape.circle,
-                            border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.4)),
+                            border: Border.all(
+                              color: theme.colorScheme.outlineVariant
+                                  .withOpacity(0.4),
+                            ),
                           ),
                           child: const Icon(Icons.close_rounded, size: 14),
                         ),
@@ -1084,7 +1269,10 @@ class _ChatScreenState extends State<ChatScreen> {
             child: GestureDetector(
               onLongPress: () => _copyText(e.text),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
                 constraints: const BoxConstraints(maxWidth: 560),
                 decoration: BoxDecoration(
                   color: theme.colorScheme.primaryContainer,
@@ -1109,28 +1297,51 @@ class _ChatScreenState extends State<ChatScreen> {
                             if (a.isImage && a.bytes != null) {
                               return ClipRRect(
                                 borderRadius: BorderRadius.circular(12),
-                                child: Image.memory(a.bytes!, width: 160, height: 120, fit: BoxFit.cover, gaplessPlayback: true),
+                                child: Image.memory(
+                                  a.bytes!,
+                                  width: 160,
+                                  height: 120,
+                                  fit: BoxFit.cover,
+                                  gaplessPlayback: true,
+                                ),
                               );
                             }
                             return Container(
                               constraints: const BoxConstraints(maxWidth: 220),
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
                               decoration: BoxDecoration(
-                                color: theme.colorScheme.surface.withOpacity(0.35),
+                                color: theme.colorScheme.surface.withOpacity(
+                                  0.35,
+                                ),
                                 borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: theme.colorScheme.onPrimaryContainer.withOpacity(0.12)),
+                                border: Border.all(
+                                  color: theme.colorScheme.onPrimaryContainer
+                                      .withOpacity(0.12),
+                                ),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(_fileIcon(a.ext), size: 16, color: theme.colorScheme.onPrimaryContainer),
+                                  Icon(
+                                    _fileIcon(a.ext),
+                                    size: 16,
+                                    color: theme.colorScheme.onPrimaryContainer,
+                                  ),
                                   const SizedBox(width: 8),
                                   Flexible(
                                     child: Text(
                                       a.name,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onPrimaryContainer),
+                                      style: theme.textTheme.labelMedium
+                                          ?.copyWith(
+                                            color: theme
+                                                .colorScheme
+                                                .onPrimaryContainer,
+                                          ),
                                     ),
                                   ),
                                 ],
@@ -1155,8 +1366,14 @@ class _ChatScreenState extends State<ChatScreen> {
           const SizedBox(width: 8),
           CircleAvatar(
             radius: 14,
-            backgroundColor: theme.colorScheme.secondaryContainer.withOpacity(0.8),
-            child: Icon(Icons.person_outline_rounded, size: 16, color: theme.colorScheme.onSecondaryContainer),
+            backgroundColor: theme.colorScheme.secondaryContainer.withOpacity(
+              0.8,
+            ),
+            child: Icon(
+              Icons.person_outline_rounded,
+              size: 16,
+              color: theme.colorScheme.onSecondaryContainer,
+            ),
           ),
         ],
       ),
@@ -1179,7 +1396,9 @@ class _ChatScreenState extends State<ChatScreen> {
               color: theme.colorScheme.primaryContainer.withOpacity(0.8),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: const Center(child: Text('??', style: TextStyle(fontSize: 15))),
+            child: const Center(
+              child: Text('??', style: TextStyle(fontSize: 15)),
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -1188,7 +1407,9 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Container(
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHigh.withOpacity(0.9),
+                  color: theme.colorScheme.surfaceContainerHigh.withOpacity(
+                    0.9,
+                  ),
                   borderRadius: const BorderRadius.only(
                     topLeft: Radius.circular(6),
                     topRight: Radius.circular(18),
@@ -1217,8 +1438,12 @@ class _ChatScreenState extends State<ChatScreen> {
                           onTap: () => _copyText(e.text),
                           child: Padding(
                             padding: const EdgeInsets.all(2),
-                            child: Icon(Icons.content_copy_rounded,
-                                size: 15, color: theme.colorScheme.onSurfaceVariant.withOpacity(0.7)),
+                            child: Icon(
+                              Icons.content_copy_rounded,
+                              size: 15,
+                              color: theme.colorScheme.onSurfaceVariant
+                                  .withOpacity(0.7),
+                            ),
                           ),
                         ),
                       ],
@@ -1227,7 +1452,12 @@ class _ChatScreenState extends State<ChatScreen> {
                     MarkdownWithDiagrams(text: e.text),
                     if (links.isNotEmpty) ...[
                       const SizedBox(height: 10),
-                      Divider(height: 1, color: theme.colorScheme.outlineVariant.withOpacity(0.3)),
+                      Divider(
+                        height: 1,
+                        color: theme.colorScheme.outlineVariant.withOpacity(
+                          0.3,
+                        ),
+                      ),
                       const SizedBox(height: 10),
                       Text(
                         'Link & file',
@@ -1265,8 +1495,12 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       tooltip: url,
       onPressed: () => _showLinkActions(url),
-      side: BorderSide(color: theme.colorScheme.outlineVariant.withOpacity(0.4)),
-      backgroundColor: theme.colorScheme.surfaceContainerHighest.withOpacity(0.35),
+      side: BorderSide(
+        color: theme.colorScheme.outlineVariant.withOpacity(0.4),
+      ),
+      backgroundColor: theme.colorScheme.surfaceContainerHighest.withOpacity(
+        0.35,
+      ),
       visualDensity: VisualDensity.compact,
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
     );
@@ -1286,16 +1520,28 @@ class _ChatScreenState extends State<ChatScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Buka link', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                Text(
+                  'Buka link',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
                 const SizedBox(height: 6),
-                Text(url, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                Text(
+                  url,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
                 const SizedBox(height: 14),
                 if (kind == LinkKind.pdf)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.picture_as_pdf_outlined),
                     title: const Text('Buka PDF (viewer offline)'),
-                    subtitle: const Text('Unduh + tampil tajam, jalan untuk IP lokal maupun tunnel'),
+                    subtitle: const Text(
+                      'Unduh + tampil tajam, jalan untuk IP lokal maupun tunnel',
+                    ),
                     onTap: () {
                       Navigator.pop(ctx);
                       openPdfLocally(context, url);
@@ -1305,9 +1551,11 @@ class _ChatScreenState extends State<ChatScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.download_rounded),
                   title: const Text('Unduh & simpan / bagikan'),
-                  subtitle: Text(kind == LinkKind.office
-                      ? 'Simpan ke HP, buka dengan app Office (WPS/Word)'
-                      : 'Simpan file ke HP atau kirim ke aplikasi lain'),
+                  subtitle: Text(
+                    kind == LinkKind.office
+                        ? 'Simpan ke HP, buka dengan app Office (WPS/Word)'
+                        : 'Simpan file ke HP atau kirim ke aplikasi lain',
+                  ),
                   onTap: () {
                     Navigator.pop(ctx);
                     downloadAndShare(context, url);
@@ -1316,12 +1564,18 @@ class _ChatScreenState extends State<ChatScreen> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(iconForUrl(url)),
-                  title: Text(kind == LinkKind.web ? 'Buka di tampilan web' : 'Buka di viewer'),
-                  subtitle: Text(kind == LinkKind.office
-                      ? 'Dokumen Office (Word/Excel/PPT) dibuka via viewer'
-                      : kind == LinkKind.pdf
-                          ? 'PDF dibuka di viewer dalam aplikasi'
-                          : 'Buka halaman web di dalam aplikasi'),
+                  title: Text(
+                    kind == LinkKind.web
+                        ? 'Buka di tampilan web'
+                        : 'Buka di viewer',
+                  ),
+                  subtitle: Text(
+                    kind == LinkKind.office
+                        ? 'Dokumen Office (Word/Excel/PPT) dibuka via viewer'
+                        : kind == LinkKind.pdf
+                        ? 'PDF dibuka di viewer dalam aplikasi'
+                        : 'Buka halaman web di dalam aplikasi',
+                  ),
                   onTap: () {
                     Navigator.pop(ctx);
                     openSmartLink(context, url);
@@ -1331,7 +1585,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.open_in_browser_rounded),
                   title: const Text('Buka di browser'),
-                  subtitle: const Text('Gunakan browser / aplikasi default di HP'),
+                  subtitle: const Text(
+                    'Gunakan browser / aplikasi default di HP',
+                  ),
                   onTap: () {
                     Navigator.pop(ctx);
                     openExternally(context, url);
@@ -1367,7 +1623,9 @@ class _ChatScreenState extends State<ChatScreen> {
         decoration: BoxDecoration(
           color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.35),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.2)),
+          border: Border.all(
+            color: theme.colorScheme.outlineVariant.withOpacity(0.2),
+          ),
         ),
         child: Theme(
           data: theme.copyWith(dividerColor: Colors.transparent),
@@ -1375,7 +1633,11 @@ class _ChatScreenState extends State<ChatScreen> {
             dense: true,
             tilePadding: const EdgeInsets.symmetric(horizontal: 12),
             childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-            leading: Icon(Icons.psychology_outlined, size: 18, color: theme.colorScheme.secondary),
+            leading: Icon(
+              Icons.psychology_outlined,
+              size: 18,
+              color: theme.colorScheme.secondary,
+            ),
             title: Text(
               'Proses berpikir',
               style: theme.textTheme.bodySmall?.copyWith(
@@ -1424,7 +1686,9 @@ class _ChatScreenState extends State<ChatScreen> {
         decoration: BoxDecoration(
           color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.3),
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: theme.colorScheme.outlineVariant.withOpacity(0.2)),
+          border: Border.all(
+            color: theme.colorScheme.outlineVariant.withOpacity(0.2),
+          ),
         ),
         child: Row(
           children: [
@@ -1433,7 +1697,9 @@ class _ChatScreenState extends State<ChatScreen> {
             Expanded(
               child: Text(
                 c.title ?? c.name ?? c.toolCallId,
-                style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontFamily: 'monospace',
+                ),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
@@ -1446,7 +1712,10 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               child: Text(
                 label,
-                style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w600),
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
@@ -1464,7 +1733,9 @@ class _ChatScreenState extends State<ChatScreen> {
           e.text,
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(
-            color: e.isError ? theme.colorScheme.error : theme.colorScheme.onSurfaceVariant,
+            color: e.isError
+                ? theme.colorScheme.error
+                : theme.colorScheme.onSurfaceVariant,
           ),
         ),
       ),
@@ -1475,9 +1746,10 @@ class _ChatScreenState extends State<ChatScreen> {
     await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Teks disalin'), duration: Duration(seconds: 1)),
+      const SnackBar(
+        content: Text('Teks disalin'),
+        duration: Duration(seconds: 1),
+      ),
     );
   }
 }
-
-
