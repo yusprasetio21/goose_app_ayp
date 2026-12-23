@@ -57,7 +57,7 @@ class _GooseMobileAppState extends State<GooseMobileApp> {
       surface: const Color(0xFF111417),
     );
     return MaterialApp(
-      title: 'Goose Mobile',
+      title: 'Goose Aye',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: scheme,

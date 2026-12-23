@@ -1,12 +1,14 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'default_config.dart';
+
 /// App settings persisted on the phone.
 class Settings {
   Settings({
-    this.serverUrl = '',
-    this.token = '',
-    this.cwd = r'C:\Users\ayp',
-    this.lastSessionId = '',
+    this.serverUrl = DefaultConfig.serverUrl,
+    this.token = DefaultConfig.token,
+    this.cwd = DefaultConfig.cwd,
+    this.lastSessionId = DefaultConfig.lastSessionId,
   });
 
   /// Base URL of the goose serve endpoint, e.g.
@@ -26,10 +28,11 @@ class Settings {
   static Future<Settings> load() async {
     final p = await SharedPreferences.getInstance();
     return Settings(
-      serverUrl: p.getString('serverUrl') ?? '',
-      token: p.getString('token') ?? '',
-      cwd: p.getString('cwd') ?? r'C:\Users\ayp',
-      lastSessionId: p.getString('lastSessionId') ?? '',
+      serverUrl: p.getString('serverUrl') ?? DefaultConfig.serverUrl,
+      token: p.getString('token') ?? DefaultConfig.token,
+      cwd: p.getString('cwd') ?? DefaultConfig.cwd,
+      lastSessionId:
+          p.getString('lastSessionId') ?? DefaultConfig.lastSessionId,
     );
   }
 
