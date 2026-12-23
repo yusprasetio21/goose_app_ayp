@@ -113,11 +113,14 @@ class _UserMsg extends _Entry {
 class _AssistantMsg extends _Entry {
   _AssistantMsg(this.text);
   String text;
+  bool expanded = false; // accordion: terlipat selama streaming
+  bool userToggled = false; // jangan auto-buka kalau user atur sendiri
 }
 
 class _ThoughtMsg extends _Entry {
   _ThoughtMsg(this.text);
   String text;
+  bool expanded = false;
 }
 
 class _ToolEntry extends _Entry {
@@ -144,7 +147,7 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final AcpClient _client = AcpClient();
   late Settings _settings;
 
@@ -159,11 +162,44 @@ class _ChatScreenState extends State<ChatScreen> {
 
   final ImagePicker _picker = ImagePicker();
   final List<_Attachment> _attachments = [];
+  final FocusNode _inputFocus = FocusNode();
+
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    // Keyboard buka/tutup: jaga card terakhir tetap terlihat tepat di atas
+    // kolom prompt, jadi info terbaru tidak tertutup keyboard saat mengetik.
+    if (_inputFocus.hasFocus) {
+      void pin() {
+        if (!mounted || !_scroll.hasClients) return;
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+
+      Future.delayed(const Duration(milliseconds: 300), pin);
+      Future.delayed(const Duration(milliseconds: 650), pin);
+    }
+  }
+
+  void _onInputFocus() {
+    if (!_inputFocus.hasFocus) return;
+    // Fokus ke kolom prompt: geser card terakhir ke atas prompt (halus).
+    Future.delayed(const Duration(milliseconds: 380), () {
+      if (!mounted || !_scroll.hasClients) return;
+      _scroll.animateTo(
+        _scroll.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _inputFocus.addListener(_onInputFocus);
     _settings = widget.settings;
+    _scroll.addListener(_onScroll);
     _client.onAgentText = _onAgentText;
     _client.onAgentThought = _onAgentThought;
     _client.onUserMessageChunk = _onUserMessageChunk;
@@ -190,7 +226,11 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _inputFocus.removeListener(_onInputFocus);
+    _inputFocus.dispose();
     _input.dispose();
+    _scroll.removeListener(_onScroll);
     _scroll.dispose();
     _client.disconnect();
     super.dispose();
@@ -209,15 +249,63 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  void _scrollToBottom() {
+  bool _showJumpToBottom = false;
+  _UserMsg? _navTarget;
+
+  /// Ikut gulir hanya kalau user memang di dekat dasar; kalau sedang
+  /// membaca pesan lama, jangan "menculik" posisi baca (anti goyang).
+  void _scrollToBottom({bool force = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
-      _scroll.animateTo(
-        _scroll.position.maxScrollExtent + 120,
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOut,
-      );
+      final pos = _scroll.position;
+      final nearBottom = pos.maxScrollExtent - pos.pixels < 160;
+      if (force) {
+        pos.animateTo(
+          pos.maxScrollExtent,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+        );
+      } else if (nearBottom) {
+        pos.jumpTo(pos.maxScrollExtent);
+      }
     });
+  }
+
+  void _jumpToBottom() {
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(
+      _scroll.position.maxScrollExtent,
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final showJump = pos.maxScrollExtent - pos.pixels > 240;
+    _UserMsg? target;
+    if (pos.pixels > 140) {
+      for (final e in _entries) {
+        if (e is! _UserMsg) continue;
+        final ctx = GlobalObjectKey(e).currentContext;
+        if (ctx == null) continue;
+        final box = ctx.findRenderObject();
+        if (box is! RenderBox || !box.attached) continue;
+        if (box.localToGlobal(Offset.zero).dy < 150) target = e;
+      }
+    }
+    if (showJump == _showJumpToBottom && identical(target, _navTarget)) return;
+    setState(() {
+      _showJumpToBottom = showJump;
+      _navTarget = target;
+    });
+  }
+
+  String _questionTitle(_UserMsg e) {
+    final t = e.text.trim().replaceAll('\n', ' ');
+    if (t.isEmpty) return '(lampiran)';
+    return t.length > 44 ? t.substring(0, 44) + '...' : t;
   }
 
   Future<void> _connectAndResume() async {
@@ -246,6 +334,10 @@ class _ChatScreenState extends State<ChatScreen> {
       if (last.isNotEmpty && _client.supportsLoadSession) {
         try {
           await _client.loadSession(last, _settings.cwd);
+          // Riwayat bukan streaming: buka semua lipatan jawaban.
+          for (final e in _entries) {
+            if (e is _AssistantMsg) e.expanded = true;
+          }
           setState(() => _sessionId = last);
           _setStatus('Terhubung ✓ — sesi terakhir dimuat');
         } catch (_) {
@@ -268,6 +360,8 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() {
       _sessionId = null;
       _entries.clear();
+      _navTarget = null;
+      _showJumpToBottom = false;
       _status = 'Sesi baru — tulis prompt pertama';
     });
   }
@@ -369,7 +463,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _busy = true;
       _attachments.clear();
     });
-    _scrollToBottom();
+    _scrollToBottom(force: true);
 
     final blocks = <Map<String, dynamic>>[];
     final textParts = <String>[];
@@ -425,6 +519,15 @@ class _ChatScreenState extends State<ChatScreen> {
         await _settings.save();
 
         final stop = await _client.prompt(_sessionId!, blocks);
+        // Stream selesai: buka lipatan jawaban terakhir (kalau user tidak
+        // mengaturnya sendiri) - AnimatedSize bikin transisinya halus.
+        final ai = _entries.lastIndexWhere((e) => e is _AssistantMsg);
+        if (ai >= 0) {
+          final m = _entries[ai] as _AssistantMsg;
+          if (!m.userToggled && !m.expanded) {
+            setState(() => m.expanded = true);
+          }
+        }
         _setStatus('Turn selesai ($stop)');
         error = null;
         break;
@@ -447,7 +550,7 @@ class _ChatScreenState extends State<ChatScreen> {
       }
     }
     if (mounted) setState(() => _busy = false);
-    _scrollToBottom();
+    _scrollToBottom(force: true);
   }
 
   bool _isTextLike(String ext) {
@@ -836,10 +939,14 @@ class _ChatScreenState extends State<ChatScreen> {
       _settings.lastSessionId = selected.sessionId;
       await _settings.save();
       if (!mounted) return;
+      // Riwayat bukan streaming: buka semua lipatan jawaban.
+      for (final e in _entries) {
+        if (e is _AssistantMsg) e.expanded = true;
+      }
       setState(() {
         _status = 'Sesi dimuat: ';
       });
-      _scrollToBottom();
+      _scrollToBottom(force: true);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -979,25 +1086,139 @@ class _ChatScreenState extends State<ChatScreen> {
             child: _entries.isEmpty
                 ? _buildEmptyState(theme)
                 // Keyboard otomatis disembunyikan saat chat digeser (drag) pakai jari.
-                : NotificationListener<ScrollUpdateNotification>(
-                    onNotification: (notification) {
-                      if (notification.dragDetails != null) {
-                        FocusManager.instance.primaryFocus?.unfocus();
-                      }
-                      return false;
-                    },
-                    child: ListView.builder(
-                      controller: _scroll,
-                      padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
-                      itemCount: _entries.length,
-                      itemBuilder: (context, i) => _buildEntry(_entries[i]),
-                    ),
+                : Stack(
+                    children: [
+                      NotificationListener<ScrollUpdateNotification>(
+                        onNotification: (notification) {
+                          if (notification.dragDetails != null) {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                          }
+                          return false;
+                        },
+                        child: ListView.builder(
+                          controller: _scroll,
+                          padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
+                          itemCount: _entries.length,
+                          itemBuilder: (context, i) {
+                            final e = _entries[i];
+                            final w = _buildEntry(e);
+                            // Key utk navigator pertanyaan (pill di atas).
+                            if (e is _UserMsg) {
+                              return KeyedSubtree(
+                                key: GlobalObjectKey(e),
+                                child: w,
+                              );
+                            }
+                            return w;
+                          },
+                        ),
+                      ),
+                      // Navigator kecil: judul pertanyaan yang sedang dilewati.
+                      if (_navTarget != null)
+                        Positioned(
+                          top: 6,
+                          left: 14,
+                          right: 76,
+                          child: _buildQuestionNavigator(theme),
+                        ),
+                      // Tombol lompat ke pesan terbaru.
+                      Positioned(
+                        right: 14,
+                        bottom: 12,
+                        child: IgnorePointer(
+                          ignoring: !_showJumpToBottom,
+                          child: AnimatedScale(
+                            scale: _showJumpToBottom ? 1 : 0,
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutBack,
+                            alignment: Alignment.bottomRight,
+                            child: AnimatedOpacity(
+                              opacity: _showJumpToBottom ? 1 : 0,
+                              duration: const Duration(milliseconds: 180),
+                              child: FloatingActionButton.small(
+                                heroTag: 'jumpToBottom',
+                                tooltip: 'Ke pesan terbaru',
+                                onPressed: _showJumpToBottom
+                                    ? _jumpToBottom
+                                    : null,
+                                child: const Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
           ),
           _buildComposer(theme),
         ],
       ),
     );
+  }
+
+  Widget _buildQuestionNavigator(ThemeData theme) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: () {
+          final ctx = GlobalObjectKey(_navTarget!).currentContext;
+          if (ctx == null) return;
+          Scrollable.ensureVisible(
+            ctx,
+            alignment: 0.02,
+            duration: const Duration(milliseconds: 350),
+            curve: Curves.easeOutCubic,
+          );
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.96),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: theme.colorScheme.outlineVariant.withOpacity(0.45),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.25),
+                blurRadius: 10,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.arrow_upward_rounded,
+                size: 14,
+                color: theme.colorScheme.primary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  _questionTitle(_navTarget!),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _streamPreview(String text) {
+    final t = text.trim().replaceAll('\n', ' ');
+    if (t.isEmpty) return 'sedang menulis...';
+    return t.length > 60 ? '...' + t.substring(t.length - 60) : t;
   }
 
   Widget _buildEmptyState(ThemeData theme) {
@@ -1082,6 +1303,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   Expanded(
                     child: TextField(
                       controller: _input,
+                      focusNode: _inputFocus,
                       minLines: 1,
                       maxLines: 6,
                       enabled: !_connecting,
@@ -1434,57 +1656,116 @@ class _ChatScreenState extends State<ChatScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Text(
-                          'Goose',
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: theme.colorScheme.primary,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const Spacer(),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () => _copyText(e.text),
-                          child: Padding(
-                            padding: const EdgeInsets.all(2),
-                            child: Icon(
-                              Icons.content_copy_rounded,
-                              size: 15,
-                              color: theme.colorScheme.onSurfaceVariant
-                                  .withOpacity(0.7),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => setState(() {
+                        e.expanded = !e.expanded;
+                        e.userToggled = true;
+                      }),
+                      child: Row(
+                        children: [
+                          Text(
+                            'Goose',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.primary,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
-                        ),
-                      ],
+                          if (_busy && identical(e, _entries.last)) ...[
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: theme.colorScheme.primary,
+                              ),
+                            ),
+                          ],
+                          const Spacer(),
+                          if (!e.expanded)
+                            Flexible(
+                              child: Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: Text(
+                                  _streamPreview(e.text),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    fontStyle: FontStyle.italic,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          AnimatedRotation(
+                            turns: e.expanded ? 0 : -0.25,
+                            duration: const Duration(milliseconds: 180),
+                            child: Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 18,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => _copyText(e.text),
+                            child: Padding(
+                              padding: const EdgeInsets.all(2),
+                              child: Icon(
+                                Icons.content_copy_rounded,
+                                size: 15,
+                                color: theme.colorScheme.onSurfaceVariant
+                                    .withOpacity(0.7),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 8),
-                    MarkdownWithDiagrams(text: e.text),
-                    if (links.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Divider(
-                        height: 1,
-                        color: theme.colorScheme.outlineVariant.withOpacity(
-                          0.3,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Link & file',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.2,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: links.map((u) => _buildLinkChip(u)).toList(),
-                      ),
-                    ],
+                    // Accordion: saat dilipat, konten tidak dibangun sehingga
+                    // streaming tidak menggerakkan layout; saat dibuka,
+                    // AnimatedSize bikin pertumbuhannya halus di mata.
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment.topCenter,
+                      child: e.expanded
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                MarkdownWithDiagrams(text: e.text),
+                                if (links.isNotEmpty) ...[
+                                  const SizedBox(height: 10),
+                                  Divider(
+                                    height: 1,
+                                    color: theme.colorScheme.outlineVariant
+                                        .withOpacity(0.3),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    'Link & file',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.2,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: links
+                                        .map((u) => _buildLinkChip(u))
+                                        .toList(),
+                                  ),
+                                ],
+                              ],
+                            )
+                          : const SizedBox(width: double.infinity, height: 0),
+                    ),
                   ],
                 ),
               ),
@@ -1628,6 +1909,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _buildThought(_ThoughtMsg e) {
     final theme = Theme.of(context);
+    final streaming = _busy && identical(e, _entries.last);
     return Padding(
       padding: const EdgeInsets.only(left: 38, top: 2, bottom: 8),
       child: Container(
@@ -1638,33 +1920,74 @@ class _ChatScreenState extends State<ChatScreen> {
             color: theme.colorScheme.outlineVariant.withOpacity(0.2),
           ),
         ),
-        child: Theme(
-          data: theme.copyWith(dividerColor: Colors.transparent),
-          child: ExpansionTile(
-            dense: true,
-            tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-            childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-            leading: Icon(
-              Icons.psychology_outlined,
-              size: 18,
-              color: theme.colorScheme.secondary,
-            ),
-            title: Text(
-              'Proses berpikir',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            children: [
-              SelectableText(
-                e.text,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  height: 1.45,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => setState(() => e.expanded = !e.expanded),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.psychology_outlined,
+                      size: 18,
+                      color: theme.colorScheme.secondary,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Proses berpikir',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (streaming) ...[
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: theme.colorScheme.secondary,
+                        ),
+                      ),
+                    ],
+                    const Spacer(),
+                    AnimatedRotation(
+                      turns: e.expanded ? 0 : -0.25,
+                      duration: const Duration(milliseconds: 180),
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
+                // Accordion: saat dilipat, teks yang terus streaming tidak
+                // menggerakkan layout sama sekali (tinggi 0, tidak dibangun).
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: e.expanded
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: SelectableText(
+                            e.text,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              height: 1.45,
+                            ),
+                          ),
+                        )
+                      : const SizedBox(width: double.infinity, height: 0),
+                ),
+              ],
+            ),
           ),
         ),
       ),

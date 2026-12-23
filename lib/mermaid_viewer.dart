@@ -1,7 +1,8 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:markdown_widget/markdown_widget.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'code_highlight.dart';
 import 'content_viewer.dart';
 
 /// Merender teks assistant sebagai markdown (bold, list, code block, dll).
@@ -37,10 +38,14 @@ class MarkdownWithDiagrams extends StatelessWidget {
     final spans = <Widget>[];
     final matches = <_SpecialBlock>[];
     for (final m in _mermaidRe.allMatches(text)) {
-      matches.add(_SpecialBlock(m.start, m.end, m.group(1) ?? '', _BlockKind.mermaid));
+      matches.add(
+        _SpecialBlock(m.start, m.end, m.group(1) ?? '', _BlockKind.mermaid),
+      );
     }
     for (final m in _htmlRe.allMatches(text)) {
-      matches.add(_SpecialBlock(m.start, m.end, m.group(1) ?? '', _BlockKind.html));
+      matches.add(
+        _SpecialBlock(m.start, m.end, m.group(1) ?? '', _BlockKind.html),
+      );
     }
     matches.sort((a, b) => a.start.compareTo(b.start));
 
@@ -67,7 +72,9 @@ class MarkdownWithDiagrams extends StatelessWidget {
       final tail = text.substring(last);
       final openMermaid = _openMermaidRe.firstMatch(tail);
       final openHtml = _openHtmlRe.firstMatch(tail);
-      final open = (openMermaid != null && (openHtml == null || openMermaid.start <= openHtml.start))
+      final open =
+          (openMermaid != null &&
+              (openHtml == null || openMermaid.start <= openHtml.start))
           ? openMermaid
           : openHtml;
       final isMermaid = open == openMermaid && openMermaid != null;
@@ -100,7 +107,9 @@ class MarkdownWithDiagrams extends StatelessWidget {
     final trimmed = data.trim();
     if (trimmed.isEmpty) return const SizedBox.shrink();
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final base = isDark ? MarkdownConfig.darkConfig : MarkdownConfig.defaultConfig;
+    final base = isDark
+        ? MarkdownConfig.darkConfig
+        : MarkdownConfig.defaultConfig;
     final config = base.copy(
       configs: [
         LinkConfig(
@@ -111,23 +120,30 @@ class MarkdownWithDiagrams extends StatelessWidget {
           onTap: (url) => openSmartLink(context, url),
         ),
         PConfig(
-          textStyle: (isDark ? PConfig.darkConfig.textStyle : const PConfig().textStyle).copyWith(
-            fontSize: 14.5,
-            height: 1.55,
-          ),
+          textStyle:
+              (isDark
+                      ? PConfig.darkConfig.textStyle
+                      : const PConfig().textStyle)
+                  .copyWith(fontSize: 14.5, height: 1.55),
         ),
         CodeConfig(
-          style: (isDark ? CodeConfig.darkConfig.style : const CodeConfig().style).copyWith(
+          style:
+              (isDark ? CodeConfig.darkConfig.style : const CodeConfig().style)
+                  .copyWith(fontSize: 12.5, height: 1.45),
+        ),
+        // Blok kode ber-fence: syntax highlight ala VS Code (Dark+).
+        PreConfig(
+          textStyle: const TextStyle(
+            fontFamily: 'monospace',
             fontSize: 12.5,
-            height: 1.45,
+            height: 1.5,
           ),
+          wrapper: (child, code, language) =>
+              VscCodeBlock(code: code, language: language),
         ),
       ],
     );
-    return MarkdownBlock(
-      data: trimmed,
-      config: config,
-    );
+    return MarkdownBlock(data: trimmed, config: config);
   }
 }
 
@@ -154,16 +170,18 @@ class _HtmlPreviewCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(14),
       onTap: canOpen
           ? () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => HtmlPreviewPage(html: code)),
-              )
+              context,
+              MaterialPageRoute(builder: (_) => HtmlPreviewPage(html: code)),
+            )
           : null,
       child: Ink(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.7),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: theme.colorScheme.primary.withOpacity(0.28)),
+          border: Border.all(
+            color: theme.colorScheme.primary.withOpacity(0.28),
+          ),
         ),
         child: Row(
           children: [
@@ -174,7 +192,11 @@ class _HtmlPreviewCard extends StatelessWidget {
                 color: theme.colorScheme.primary.withOpacity(0.12),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(Icons.web_asset_outlined, size: 20, color: theme.colorScheme.primary),
+              child: Icon(
+                Icons.web_asset_outlined,
+                size: 20,
+                color: theme.colorScheme.primary,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -182,15 +204,21 @@ class _HtmlPreviewCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    isStreaming ? 'Preview web sedang dibuat...' : 'Preview Web / HTML',
-                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                    isStreaming
+                        ? 'Preview web sedang dibuat...'
+                        : 'Preview Web / HTML',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     isStreaming
                         ? 'Kode HTML sedang streaming, preview siap saat selesai'
                         : 'Ketuk untuk lihat hasil desain (mobile/desktop)',
-                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ],
               ),
@@ -199,10 +227,17 @@ class _HtmlPreviewCard extends StatelessWidget {
               SizedBox(
                 width: 18,
                 height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2, color: theme.colorScheme.primary),
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: theme.colorScheme.primary,
+                ),
               )
             else
-              Icon(Icons.arrow_outward_rounded, size: 18, color: theme.colorScheme.primary),
+              Icon(
+                Icons.arrow_outward_rounded,
+                size: 18,
+                color: theme.colorScheme.primary,
+              ),
           ],
         ),
       ),
@@ -269,7 +304,11 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
         actions: [
           IconButton(
             tooltip: _desktopMode ? 'Mode mobile' : 'Mode desktop',
-            icon: Icon(_desktopMode ? Icons.phone_iphone_rounded : Icons.desktop_windows_rounded),
+            icon: Icon(
+              _desktopMode
+                  ? Icons.phone_iphone_rounded
+                  : Icons.desktop_windows_rounded,
+            ),
             onPressed: _toggleMode,
           ),
           IconButton(
@@ -324,9 +363,9 @@ class _DiagramCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(14),
       onTap: canOpen
           ? () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => MermaidViewerPage(code: code)),
-              )
+              context,
+              MaterialPageRoute(builder: (_) => MermaidViewerPage(code: code)),
+            )
           : null,
       child: Ink(
         padding: const EdgeInsets.all(14),
@@ -366,8 +405,12 @@ class _DiagramCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    isStreaming ? 'Grafik alur sedang dibuat...' : 'Grafik Alur',
-                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                    isStreaming
+                        ? 'Grafik alur sedang dibuat...'
+                        : 'Grafik Alur',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -391,7 +434,11 @@ class _DiagramCard extends StatelessWidget {
                 ),
               )
             else
-              Icon(Icons.arrow_outward_rounded, size: 18, color: theme.colorScheme.primary),
+              Icon(
+                Icons.arrow_outward_rounded,
+                size: 18,
+                color: theme.colorScheme.primary,
+              ),
           ],
         ),
       ),
@@ -520,4 +567,3 @@ class _MermaidViewerPageState extends State<MermaidViewerPage> {
     );
   }
 }
-
