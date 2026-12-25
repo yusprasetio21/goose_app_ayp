@@ -266,7 +266,7 @@ class VscCodeBlock extends StatelessWidget {
                     ),
                   ),
                 ),
-                _CopyCodeButton(code: code)
+                _CopyCodeButton(code: code),
               ],
             ),
           ),
