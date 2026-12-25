@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'acp_client.dart';
+import 'code_highlight.dart';
 import 'content_viewer.dart';
 import 'mermaid_viewer.dart';
 import 'settings_screen.dart';
@@ -114,7 +115,8 @@ class _UserMsg extends _Entry {
 class _AssistantMsg extends _Entry {
   _AssistantMsg(this.text);
   String text;
-  bool expanded = false; // accordion: terlipat selama streaming
+  bool expanded =
+      true; // jawaban Goose langsung tampil streaming (ala DeepSeek)
   bool userToggled = false; // jangan auto-buka kalau user atur sendiri
 }
 
@@ -2024,14 +2026,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   child: e.expanded
                       ? Padding(
                           padding: const EdgeInsets.only(top: 8),
-                          child: SelectableText(
-                            e.text,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                              fontSize: 14,
-                              height: 1.5,
-                            ),
-                          ),
+                          child: VscThinkingText(text: e.text),
                         )
                       : const SizedBox(width: double.infinity, height: 0),
                 ),

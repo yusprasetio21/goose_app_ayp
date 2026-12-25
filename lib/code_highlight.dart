@@ -186,7 +186,7 @@ class VscCodeBlock extends StatelessWidget {
     return false;
   }
 
-  List<TextSpan> _spans() {
+  static List<TextSpan> highlightSpans(String code) {
     final spans = <TextSpan>[];
     var last = 0;
     for (final m in _tokenRe.allMatches(code)) {
@@ -294,8 +294,116 @@ class VscCodeBlock extends StatelessWidget {
                   height: 1.6,
                   color: _default,
                 ),
-                children: _spans(),
+                children: highlightSpans(code),
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Panel "Proses berpikir" bergaya editor VS Code (Dark+):
+/// gutter nomor baris, teks berwarna, rapih per baris & kolom.
+class VscThinkingText extends StatelessWidget {
+  const VscThinkingText({super.key, required this.text});
+
+  final String text;
+
+  static final _bulletRe = RegExp(r'^(\s*)([-*â€¢]|\d+\.)\s');
+
+  @override
+  Widget build(BuildContext context) {
+    var lines = text.replaceAll('\r\n', '\n').split('\n');
+    // Streaming panjang: tampilkan 300 baris terakhir agar tetap ringan.
+    final start = lines.length > 300 ? lines.length - 300 : 0;
+    if (start > 0) lines = lines.sublist(start);
+    final gutter = lines.length.toString().length * 7.5 + 14;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+      decoration: BoxDecoration(
+        color: VscCodeBlock._bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: VscCodeBlock._border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < lines.length; i++)
+            _row(lines[i], start + i + 1, gutter),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(String line, int no, double gutter) {
+    const base = TextStyle(
+      fontFamily: 'monospace',
+      fontSize: 12.5,
+      height: 1.55,
+      color: VscCodeBlock._default,
+    );
+    InlineSpan content;
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) {
+      content = const TextSpan(text: ' ');
+    } else if (trimmed.startsWith('#')) {
+      content = TextSpan(
+        text: line,
+        style: const TextStyle(
+          color: VscCodeBlock._keyword,
+          fontWeight: FontWeight.w700,
+        ),
+      );
+    } else if (trimmed.startsWith('>')) {
+      content = TextSpan(
+        text: line,
+        style: const TextStyle(
+          color: VscCodeBlock._comment,
+          fontStyle: FontStyle.italic,
+        ),
+      );
+    } else {
+      final bullet = _bulletRe.firstMatch(line);
+      if (bullet != null) {
+        content = TextSpan(
+          children: [
+            TextSpan(
+              text: line.substring(0, bullet.end),
+              style: const TextStyle(color: VscCodeBlock._function),
+            ),
+            ...VscCodeBlock.highlightSpans(line.substring(bullet.end)),
+          ],
+        );
+      } else {
+        content = TextSpan(children: VscCodeBlock.highlightSpans(line));
+      }
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 0.5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: gutter,
+            child: Text(
+              '$no',
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 10.5,
+                height: 1.55,
+                color: VscCodeBlock._muted,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: SelectableText.rich(
+              TextSpan(style: base, children: [content]),
             ),
           ),
         ],
