@@ -50,6 +50,7 @@ dependencies:
   path_provider: ^2.1.6
   flutter_pdfview: ^1.4.5
   cross_file: ^0.3.5+5
+  desktop_drop: ^0.8.0
 
 dev_dependencies:
   flutter_test:

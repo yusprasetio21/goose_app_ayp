@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
@@ -138,8 +139,9 @@ class _DesktopFontZoomState extends State<_DesktopFontZoom> {
     if (next > _max) next = _max;
     if (next == _scale) return;
     setState(() => _scale = next);
-    SharedPreferences.getInstance()
-        .then((p) => p.setDouble('fontScale', _scale));
+    SharedPreferences.getInstance().then(
+      (p) => p.setDouble('fontScale', _scale),
+    );
   }
 
   void _zoomIn() => _apply(_scale * _step);
@@ -152,18 +154,37 @@ class _DesktopFontZoomState extends State<_DesktopFontZoom> {
     // plus tombol numpad dan '=' dengan Shift (untuk mengetik '+').
     final bindings = <ShortcutActivator, VoidCallback>{
       for (final primary in {true, false}) ...{
-        SingleActivator(LogicalKeyboardKey.equal,
-            control: primary, meta: !primary): _zoomIn,
-        SingleActivator(LogicalKeyboardKey.equal,
-            control: primary, meta: !primary, shift: true): _zoomIn,
-        SingleActivator(LogicalKeyboardKey.add,
-            control: primary, meta: !primary): _zoomIn,
-        SingleActivator(LogicalKeyboardKey.minus,
-            control: primary, meta: !primary): _zoomOut,
-        SingleActivator(LogicalKeyboardKey.numpadSubtract,
-            control: primary, meta: !primary): _zoomOut,
-        SingleActivator(LogicalKeyboardKey.digit0,
-            control: primary, meta: !primary): _zoomReset,
+        SingleActivator(
+          LogicalKeyboardKey.equal,
+          control: primary,
+          meta: !primary,
+        ): _zoomIn,
+        SingleActivator(
+          LogicalKeyboardKey.equal,
+          control: primary,
+          meta: !primary,
+          shift: true,
+        ): _zoomIn,
+        SingleActivator(
+          LogicalKeyboardKey.add,
+          control: primary,
+          meta: !primary,
+        ): _zoomIn,
+        SingleActivator(
+          LogicalKeyboardKey.minus,
+          control: primary,
+          meta: !primary,
+        ): _zoomOut,
+        SingleActivator(
+          LogicalKeyboardKey.numpadSubtract,
+          control: primary,
+          meta: !primary,
+        ): _zoomOut,
+        SingleActivator(
+          LogicalKeyboardKey.digit0,
+          control: primary,
+          meta: !primary,
+        ): _zoomReset,
       },
     };
 
@@ -185,8 +206,13 @@ class _DesktopFontZoomState extends State<_DesktopFontZoom> {
 // ---------------------------------------------------------------------------
 
 class _ExtInfo {
-  const _ExtInfo(this.id, this.name, this.desc,
-      {this.platform = false, this.defaultOn = false});
+  const _ExtInfo(
+    this.id,
+    this.name,
+    this.desc, {
+    this.platform = false,
+    this.defaultOn = false,
+  });
   final String id;
   final String name;
   final String desc;
@@ -195,29 +221,72 @@ class _ExtInfo {
 }
 
 const _builtinExts = <_ExtInfo>[
-  _ExtInfo('developer', 'Developer', 'Tool development umum: file & shell',
-      defaultOn: true),
-  _ExtInfo('computercontroller', 'Computer Controller',
-      'Webscraping, cache file, otomasi'),
+  _ExtInfo(
+    'developer',
+    'Developer',
+    'Tool development umum: file & shell',
+    defaultOn: true,
+  ),
+  _ExtInfo(
+    'computercontroller',
+    'Computer Controller',
+    'Webscraping, cache file, otomasi',
+  ),
   _ExtInfo('memory', 'Memory', 'Goose mengingat preferensimu'),
   _ExtInfo('tutorial', 'Tutorial', 'Tutorial interaktif goose'),
-  _ExtInfo('autovisualiser', 'Auto Visualiser', 'Visualisasi data otomatis di chat'),
-  _ExtInfo('analyze', 'Analyze', 'Analisis struktur kode & call graph',
-      platform: true, defaultOn: true),
+  _ExtInfo(
+    'autovisualiser',
+    'Auto Visualiser',
+    'Visualisasi data otomatis di chat',
+  ),
+  _ExtInfo(
+    'analyze',
+    'Analyze',
+    'Analisis struktur kode & call graph',
+    platform: true,
+    defaultOn: true,
+  ),
   _ExtInfo('apps', 'Apps', 'Buat & jalankan app HTML mini', platform: true),
-  _ExtInfo('chatrecall', 'Chat Recall', 'Cari isi chat di semua riwayat sesi',
-      platform: true),
-  _ExtInfo('codemode', 'Code Mode', 'Eksekusi JS untuk tool calling',
-      platform: true),
-  _ExtInfo('extensionmanager', 'Extension Manager',
-      'Kelola extension saat sesi jalan', platform: true, defaultOn: true),
-  _ExtInfo('skills', 'Skills', 'Muat instruksi skill',
-      platform: true, defaultOn: true),
-  _ExtInfo('summon', 'Summon', 'Subagent & sumber pengetahuan',
-      platform: true, defaultOn: true),
+  _ExtInfo(
+    'chatrecall',
+    'Chat Recall',
+    'Cari isi chat di semua riwayat sesi',
+    platform: true,
+  ),
+  _ExtInfo(
+    'codemode',
+    'Code Mode',
+    'Eksekusi JS untuk tool calling',
+    platform: true,
+  ),
+  _ExtInfo(
+    'extensionmanager',
+    'Extension Manager',
+    'Kelola extension saat sesi jalan',
+    platform: true,
+    defaultOn: true,
+  ),
+  _ExtInfo(
+    'skills',
+    'Skills',
+    'Muat instruksi skill',
+    platform: true,
+    defaultOn: true,
+  ),
+  _ExtInfo(
+    'summon',
+    'Summon',
+    'Subagent & sumber pengetahuan',
+    platform: true,
+    defaultOn: true,
+  ),
   _ExtInfo('todo', 'Todo', 'Task list & progres lintas sesi', platform: true),
-  _ExtInfo('topofmind', 'Top of Mind', 'Instruksi persisten tiap giliran',
-      platform: true),
+  _ExtInfo(
+    'topofmind',
+    'Top of Mind',
+    'Instruksi persisten tiap giliran',
+    platform: true,
+  ),
 ];
 
 /// Bottom sheet pemilih extension (ala goose Desktop).
@@ -255,8 +324,9 @@ class _ExtensionSheetState extends State<_ExtensionSheet> {
                   Expanded(
                     child: Text(
                       'Extension',
-                      style: theme.textTheme.titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ],
@@ -289,8 +359,9 @@ class _ExtensionSheetState extends State<_ExtensionSheet> {
                         ),
                       ),
                     ),
-                    for (final e in _builtinExts
-                        .where((x) => x.platform == platform))
+                    for (final e in _builtinExts.where(
+                      (x) => x.platform == platform,
+                    ))
                       SwitchListTile(
                         value: _state[e.id] ?? e.defaultOn,
                         onChanged: (v) {
@@ -403,6 +474,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final ImagePicker _picker = ImagePicker();
   final List<_Attachment> _attachments = [];
   final FocusNode _inputFocus = FocusNode();
+  bool _dragging = false;
 
   @override
   void didChangeMetrics() {
@@ -655,6 +727,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     setState(() {});
     _scrollToBottom();
   }
+
   void _onAgentText(String sessionId, String delta) {
     if (_sessionId == null) _sessionId = sessionId;
     if (sessionId != _sessionId) return; // update dari sesi lain, abaikan dulu
@@ -764,7 +837,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           'data': base64Encode(a.bytes!),
           'mimeType': a.mime,
         });
-      } else if (a.bytes != null && _isTextLike(a.ext)) {
+      } else if (a.bytes != null && _isTextLike(a.name, a.ext)) {
         final content = utf8.decode(a.bytes!, allowMalformed: true);
         final clipped = content.length > 12000
             ? content.substring(0, 12000) + '\n...[dipotong]'
@@ -843,9 +916,149 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _scrollToBottom(force: true);
   }
 
-  bool _isTextLike(String ext) {
-    const textExts = {'md', 'txt', 'csv', 'json', 'xml', 'html', 'log'};
-    return textExts.contains(ext);
+  Future<void> _addDroppedFiles(List<XFile> files) async {
+    var added = 0;
+    for (final f in files) {
+      try {
+        final name = f.name;
+        final ext = (name.contains('.') ? name.split('.').last : '')
+            .toLowerCase();
+        final isImage = ['png', 'jpg', 'jpeg', 'webp', 'gif'].contains(ext);
+        final bytes = await f.readAsBytes();
+        if (!mounted) return;
+        setState(() {
+          _attachments.add(
+            _Attachment(
+              name: name,
+              path: f.path,
+              mime: _mimeFromName(name, isImage ? 'image/$ext' : null),
+              bytes: bytes,
+              isImage: isImage,
+            ),
+          );
+        });
+        added++;
+      } catch (_) {
+        // File tidak bisa dibaca (blob/uri) -> lewati.
+      }
+    }
+    if (added > 0) {
+      _setStatus('$added file dari drag & drop ditambahkan');
+    }
+  }
+
+  bool _isTextLike(String name, String ext) {
+    // Semua jenis file teks/kode/config yang layak dikirim isinya ke goose.
+    const textExts = {
+      'txt',
+      'md',
+      'markdown',
+      'csv',
+      'tsv',
+      'json',
+      'jsonl',
+      'xml',
+      'html',
+      'htm',
+      'css',
+      'scss',
+      'less',
+      'js',
+      'mjs',
+      'cjs',
+      'ts',
+      'jsx',
+      'tsx',
+      'py',
+      'pyw',
+      'rb',
+      'php',
+      'pl',
+      'sh',
+      'bash',
+      'zsh',
+      'fish',
+      'bat',
+      'cmd',
+      'ps1',
+      'psm1',
+      'sql',
+      'java',
+      'kt',
+      'kts',
+      'gradle',
+      'groovy',
+      'c',
+      'h',
+      'cpp',
+      'cc',
+      'cxx',
+      'hpp',
+      'hxx',
+      'cs',
+      'go',
+      'rs',
+      'swift',
+      'm',
+      'mm',
+      'dart',
+      'lua',
+      'r',
+      'jl',
+      'scala',
+      'ex',
+      'exs',
+      'hs',
+      'erl',
+      'vue',
+      'svelte',
+      'astro',
+      'yaml',
+      'yml',
+      'toml',
+      'ini',
+      'cfg',
+      'conf',
+      'env',
+      'properties',
+      'log',
+      'diff',
+      'patch',
+      'ipynb',
+      'proto',
+      'graphql',
+      'gql',
+      'prisma',
+      'tf',
+      'tfvars',
+      'hcl',
+      'nix',
+      'vim',
+      'asm',
+      's',
+      'sol',
+      'zig',
+      'nim',
+      'coffee',
+      'elm',
+      'pas',
+      'd',
+      'f90',
+    };
+    // File "tanpa ekstensi" yang terkenal juga teks.
+    const specialNames = {
+      'dockerfile',
+      'makefile',
+      'license',
+      'readme',
+      'jenkinsfile',
+      'vagrantfile',
+      'rakefile',
+      'gemfile',
+      'procfile',
+      'cmakelists',
+    };
+    return textExts.contains(ext) || specialNames.contains(name.toLowerCase());
   }
 
   bool _isConnectionError(String m) {
@@ -923,19 +1136,88 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           'webp',
           'gif',
           'pdf',
-          'md',
           'txt',
+          'md',
+          'markdown',
           'csv',
+          'tsv',
+          'log',
+          'diff',
+          'patch',
           'json',
+          'jsonl',
           'xml',
           'html',
+          'htm',
+          'css',
+          'scss',
+          'less',
+          'js',
+          'mjs',
+          'cjs',
+          'ts',
+          'jsx',
+          'tsx',
+          'vue',
+          'svelte',
+          'py',
+          'pyw',
+          'rb',
+          'php',
+          'pl',
+          'lua',
+          'r',
+          'jl',
+          'scala',
+          'sh',
+          'bash',
+          'zsh',
+          'fish',
+          'bat',
+          'cmd',
+          'ps1',
+          'psm1',
+          'sql',
+          'graphql',
+          'gql',
+          'proto',
+          'prisma',
+          'tf',
+          'hcl',
+          'ipynb',
+          'java',
+          'kt',
+          'kts',
+          'gradle',
+          'groovy',
+          'c',
+          'h',
+          'cpp',
+          'cc',
+          'cxx',
+          'hpp',
+          'hxx',
+          'cs',
+          'go',
+          'rs',
+          'swift',
+          'm',
+          'mm',
+          'dart',
+          'yaml',
+          'yml',
+          'toml',
+          'ini',
+          'cfg',
+          'conf',
+          'env',
+          'properties',
           'doc',
           'docx',
           'xls',
           'xlsx',
           'ppt',
           'pptx',
-          'log',
         ],
       );
       if (files.isEmpty || !mounted) return;
@@ -1026,10 +1308,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (ctx) => _ExtensionSheet(
-        enabled: _extEnabled,
-        onToggle: _toggleExtension,
-      ),
+      builder: (ctx) =>
+          _ExtensionSheet(enabled: _extEnabled, onToggle: _toggleExtension),
     );
   }
 
@@ -1312,7 +1592,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       });
     } finally {
       if (mounted) setState(() => _busy = false);
-    _flushStreamNow();
+      _flushStreamNow();
     }
   }
 
@@ -1421,134 +1701,187 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          // Status bar: info hilang sendiri, error/terputus tetap tampil,
-          // dan bisa diketuk untuk menutup manual.
-          AnimatedSize(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: (_statusVisible || _statusIsError)
-                ? GestureDetector(
-                    onTap: () => setState(() => _statusVisible = false),
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surfaceContainerHighest
-                            .withOpacity(0.45),
-                        border: Border(
-                          bottom: BorderSide(
-                            color: theme.colorScheme.outlineVariant.withOpacity(
-                              0.35,
+      body: DropTarget(
+        onDragDone: (details) {
+          setState(() => _dragging = false);
+          _addDroppedFiles(details.files);
+        },
+        onDragEntered: (_) => setState(() => _dragging = true),
+        onDragExited: (_) => setState(() => _dragging = false),
+        child: Column(
+          children: [
+            // Status bar: info hilang sendiri, error/terputus tetap tampil,
+            // dan bisa diketuk untuk menutup manual.
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: (_statusVisible || _statusIsError)
+                  ? GestureDetector(
+                      onTap: () => setState(() => _statusVisible = false),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surfaceContainerHighest
+                              .withOpacity(0.45),
+                          border: Border(
+                            bottom: BorderSide(
+                              color: theme.colorScheme.outlineVariant
+                                  .withOpacity(0.35),
                             ),
                           ),
                         ),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              _status,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _status,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(width: 8),
+                            Icon(
+                              Icons.close_rounded,
+                              size: 14,
+                              color: theme.colorScheme.onSurfaceVariant
+                                  .withOpacity(0.6),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : const SizedBox(width: double.infinity, height: 0),
+            ),
+            Expanded(
+              child: _entries.isEmpty
+                  ? _buildEmptyState(theme)
+                  // Keyboard otomatis disembunyikan saat chat digeser (drag) pakai jari.
+                  : Stack(
+                      children: [
+                        NotificationListener<ScrollUpdateNotification>(
+                          onNotification: (notification) {
+                            if (notification.dragDetails != null) {
+                              FocusManager.instance.primaryFocus?.unfocus();
+                            }
+                            return false;
+                          },
+                          child: _SmoothWheel(
+                            controller: _scroll,
+                            child: ListView.builder(
+                              // Perf: pre-build sebelum viewport; keepAlive otomatis mati
+                              cacheExtent: 600,
+                              addAutomaticKeepAlives: false,
+                              controller: _scroll,
+                              padding: const EdgeInsets.fromLTRB(
+                                12,
+                                14,
+                                12,
+                                10,
+                              ),
+                              itemCount: _entries.length,
+                              itemBuilder: (context, i) {
+                                final e = _entries[i];
+                                final w = _buildEntry(e);
+                                // Key utk navigator pertanyaan (pill di atas).
+                                if (e is _UserMsg) {
+                                  return KeyedSubtree(
+                                    key: GlobalObjectKey(e),
+                                    child: w,
+                                  );
+                                }
+                                return w;
+                              },
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          Icon(
-                            Icons.close_rounded,
-                            size: 14,
-                            color: theme.colorScheme.onSurfaceVariant
-                                .withOpacity(0.6),
+                        ),
+                        // Navigator kecil: judul pertanyaan yang sedang dilewati.
+                        if (_navTarget != null)
+                          Positioned(
+                            top: 6,
+                            left: 14,
+                            right: 76,
+                            child: _buildQuestionNavigator(theme),
                           ),
-                        ],
-                      ),
-                    ),
-                  )
-                : const SizedBox(width: double.infinity, height: 0),
-          ),
-          Expanded(
-            child: _entries.isEmpty
-                ? _buildEmptyState(theme)
-                // Keyboard otomatis disembunyikan saat chat digeser (drag) pakai jari.
-                : Stack(
-                    children: [
-                      NotificationListener<ScrollUpdateNotification>(
-                        onNotification: (notification) {
-                          if (notification.dragDetails != null) {
-                            FocusManager.instance.primaryFocus?.unfocus();
-                          }
-                          return false;
-                        },
-                        child: _SmoothWheel(
-                          controller: _scroll,
-                          child: ListView.builder(
-                          // Perf: pre-build sebelum viewport; keepAlive otomatis mati
-                          cacheExtent: 600,
-                          addAutomaticKeepAlives: false,
-                          controller: _scroll,
-                          padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
-                          itemCount: _entries.length,
-                          itemBuilder: (context, i) {
-                            final e = _entries[i];
-                            final w = _buildEntry(e);
-                            // Key utk navigator pertanyaan (pill di atas).
-                            if (e is _UserMsg) {
-                              return KeyedSubtree(
-                                key: GlobalObjectKey(e),
-                                child: w,
-                              );
-                            }
-                            return w;
-                          },
-                        ),
-                        ),
-                      ),
-                      // Navigator kecil: judul pertanyaan yang sedang dilewati.
-                      if (_navTarget != null)
+                        // Tombol lompat ke pesan terbaru.
                         Positioned(
-                          top: 6,
-                          left: 14,
-                          right: 76,
-                          child: _buildQuestionNavigator(theme),
-                        ),
-                      // Tombol lompat ke pesan terbaru.
-                      Positioned(
-                        right: 14,
-                        bottom: 12,
-                        child: IgnorePointer(
-                          ignoring: !_showJumpToBottom,
-                          child: AnimatedScale(
-                            scale: _showJumpToBottom ? 1 : 0,
-                            duration: const Duration(milliseconds: 180),
-                            curve: Curves.easeOutBack,
-                            alignment: Alignment.bottomRight,
-                            child: AnimatedOpacity(
-                              opacity: _showJumpToBottom ? 1 : 0,
+                          right: 14,
+                          bottom: 12,
+                          child: IgnorePointer(
+                            ignoring: !_showJumpToBottom,
+                            child: AnimatedScale(
+                              scale: _showJumpToBottom ? 1 : 0,
                               duration: const Duration(milliseconds: 180),
-                              child: FloatingActionButton.small(
-                                heroTag: 'jumpToBottom',
-                                tooltip: 'Ke pesan terbaru',
-                                onPressed: _showJumpToBottom
-                                    ? _jumpToBottom
-                                    : null,
-                                child: const Icon(
-                                  Icons.keyboard_arrow_down_rounded,
+                              curve: Curves.easeOutBack,
+                              alignment: Alignment.bottomRight,
+                              child: AnimatedOpacity(
+                                opacity: _showJumpToBottom ? 1 : 0,
+                                duration: const Duration(milliseconds: 180),
+                                child: FloatingActionButton.small(
+                                  heroTag: 'jumpToBottom',
+                                  tooltip: 'Ke pesan terbaru',
+                                  onPressed: _showJumpToBottom
+                                      ? _jumpToBottom
+                                      : null,
+                                  child: const Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-          ),
-          _buildComposer(theme),
-        ],
+                        if (_dragging)
+                          Positioned.fill(
+                            child: Container(
+                              color: theme.colorScheme.primary.withOpacity(
+                                0.12,
+                              ),
+                              alignment: Alignment.center,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 22,
+                                  vertical: 16,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.surface.withOpacity(
+                                    0.95,
+                                  ),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: theme.colorScheme.primary,
+                                    width: 2,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.download_rounded,
+                                      color: theme.colorScheme.primary,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Flexible(
+                                      child: Text(
+                                        'Lepaskan file di sini untuk dilampirkan',
+                                        style: theme.textTheme.titleSmall,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+            ),
+            _buildComposer(theme),
+          ],
+        ),
       ),
     );
   }
@@ -2514,8 +2847,7 @@ class _SmoothWheelState extends State<_SmoothWheel> {
   double? _target;
 
   bool _desktop() =>
-      !kIsWeb &&
-      (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+      !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
 
   @override
   Widget build(BuildContext context) {
