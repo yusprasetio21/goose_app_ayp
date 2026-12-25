@@ -266,20 +266,7 @@ class VscCodeBlock extends StatelessWidget {
                     ),
                   ),
                 ),
-                InkWell(
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: () async {
-                    await Clipboard.setData(ClipboardData(text: code));
-                  },
-                  child: const Padding(
-                    padding: EdgeInsets.all(4),
-                    child: Icon(
-                      Icons.content_copy_rounded,
-                      size: 13,
-                      color: _muted,
-                    ),
-                  ),
-                ),
+                _CopyCodeButton(code: code)
               ],
             ),
           ),
@@ -407,6 +394,55 @@ class VscThinkingText extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Tombol salin di header blok kode.
+/// Perbaikan: area tap lebih besar + feedback visual (ikon jadi centang)
+/// supaya jelas kalau kode sudah tersalin.
+class _CopyCodeButton extends StatefulWidget {
+  const _CopyCodeButton({required this.code});
+
+  final String code;
+
+  @override
+  State<_CopyCodeButton> createState() => _CopyCodeButtonState();
+}
+
+class _CopyCodeButtonState extends State<_CopyCodeButton> {
+  static const _feedback = Duration(milliseconds: 1600);
+  bool _copied = false;
+
+  Future<void> _copy() async {
+    try {
+      await Clipboard.setData(ClipboardData(text: widget.code));
+    } catch (_) {
+      return; // clipboard gagal - jangan tampil centang palsu
+    }
+    if (!mounted) return;
+    setState(() => _copied = true);
+    Future.delayed(_feedback, () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: _copied ? 'Tersalin' : 'Salin kode',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: _copied ? null : _copy,
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Icon(
+            _copied ? Icons.check_rounded : Icons.content_copy_rounded,
+            size: 15,
+            color: _copied ? VscCodeBlock._comment : VscCodeBlock._muted,
+          ),
+        ),
       ),
     );
   }
