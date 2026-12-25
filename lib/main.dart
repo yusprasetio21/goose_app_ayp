@@ -4,9 +4,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'acp_client.dart';
 import 'code_highlight.dart';
@@ -74,6 +76,14 @@ class _GooseMobileAppState extends State<GooseMobileApp> {
           behavior: SnackBarBehavior.floating,
         ),
       ),
+      // Zoom font (Ctrl/Cmd +/-/0) — desktop only. Mobile tidak lewat jalur
+      // ini, jadi tampilan & perilaku di HP 100% tidak berubah.
+      builder: (context, child) {
+        if (!kIsWeb && (Platform.isWindows || Platform.isMacOS)) {
+          return _DesktopFontZoom(child: child!);
+        }
+        return child!;
+      },
       home: _settings == null
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : ChatScreen(settings: _settings!),
@@ -84,6 +94,90 @@ class _GooseMobileAppState extends State<GooseMobileApp> {
 // ---------------------------------------------------------------------------
 // Entry models for the chat list
 // ---------------------------------------------------------------------------
+
+/// Zoom font via keyboard — desktop only (Windows/macOS).
+/// Ctrl/Cmd + `=`/`+`: perbesar, Ctrl/Cmd + `-`: perkecil, Ctrl/Cmd + `0`: reset.
+/// Skala dipersist di SharedPreferences (key `fontScale`) dan hanya dibaca
+/// lewat jalur desktop, sehingga mobile tidak terpengaruh.
+class _DesktopFontZoom extends StatefulWidget {
+  const _DesktopFontZoom({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_DesktopFontZoom> createState() => _DesktopFontZoomState();
+}
+
+class _DesktopFontZoomState extends State<_DesktopFontZoom> {
+  static const double _min = 0.6;
+  static const double _max = 2.5;
+  static const double _step = 1.1;
+
+  double _scale = 1.0;
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      if (!mounted) return;
+      double s = p.getDouble('fontScale') ?? 1.0;
+      if (s < _min) s = _min;
+      if (s > _max) s = _max;
+      setState(() {
+        _scale = s;
+        _loaded = true;
+      });
+    });
+  }
+
+  void _apply(double scale) {
+    double next = scale;
+    if (next < _min) next = _min;
+    if (next > _max) next = _max;
+    if (next == _scale) return;
+    setState(() => _scale = next);
+    SharedPreferences.getInstance()
+        .then((p) => p.setDouble('fontScale', _scale));
+  }
+
+  void _zoomIn() => _apply(_scale * _step);
+  void _zoomOut() => _apply(_scale / _step);
+  void _zoomReset() => _apply(1.0);
+
+  @override
+  Widget build(BuildContext context) {
+    // Daftarkan varian Ctrl (Windows) dan Cmd (macOS) sekaligus,
+    // plus tombol numpad dan '=' dengan Shift (untuk mengetik '+').
+    final bindings = <ShortcutActivator, VoidCallback>{
+      for (final primary in {true, false}) ...{
+        SingleActivator(LogicalKeyboardKey.equal,
+            control: primary, meta: !primary): _zoomIn,
+        SingleActivator(LogicalKeyboardKey.equal,
+            control: primary, meta: !primary, shift: true): _zoomIn,
+        SingleActivator(LogicalKeyboardKey.add,
+            control: primary, meta: !primary): _zoomIn,
+        SingleActivator(LogicalKeyboardKey.minus,
+            control: primary, meta: !primary): _zoomOut,
+        SingleActivator(LogicalKeyboardKey.numpadSubtract,
+            control: primary, meta: !primary): _zoomOut,
+        SingleActivator(LogicalKeyboardKey.digit0,
+            control: primary, meta: !primary): _zoomReset,
+      },
+    };
+
+    final mq = MediaQuery.of(context);
+    return CallbackShortcuts(
+      bindings: bindings,
+      child: MediaQuery(
+        data: mq.copyWith(
+          textScaler: _loaded ? TextScaler.linear(_scale) : mq.textScaler,
+        ),
+        child: widget.child,
+      ),
+    );
+  }
+}
 
 abstract class _Entry {
   DateTime time = DateTime.now();
