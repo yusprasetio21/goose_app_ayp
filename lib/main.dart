@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -629,6 +630,31 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
   }
 
+  // --- Throttle streaming: delta token dibuffer, UI refresh maksimal ~16x/dtk.
+  // Tanpa ini, setState per token bikin seluruh ListView rebuild (markdown
+  // semua pesan di-parse ulang) -> jank saat jawaban streaming.
+  Timer? _streamFlush;
+  bool _streamDirty = false;
+
+  void _scheduleStreamFlush() {
+    if (_streamFlush != null) return;
+    _streamFlush = Timer(const Duration(milliseconds: 60), () {
+      _streamFlush = null;
+      if (!mounted || !_streamDirty) return;
+      _streamDirty = false;
+      setState(() {});
+      _scrollToBottom();
+    });
+  }
+
+  void _flushStreamNow() {
+    _streamFlush?.cancel();
+    _streamFlush = null;
+    if (!mounted || !_streamDirty) return;
+    _streamDirty = false;
+    setState(() {});
+    _scrollToBottom();
+  }
   void _onAgentText(String sessionId, String delta) {
     if (_sessionId == null) _sessionId = sessionId;
     if (sessionId != _sessionId) return; // update dari sesi lain, abaikan dulu
@@ -637,8 +663,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     } else {
       _entries.add(_AssistantMsg(delta));
     }
-    setState(() {});
-    _scrollToBottom();
+    _streamDirty = true;
+    _scheduleStreamFlush();
   }
 
   void _onAgentThought(String sessionId, String delta) {
@@ -649,8 +675,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     } else {
       _entries.add(_ThoughtMsg(delta));
     }
-    setState(() {});
-    _scrollToBottom();
+    _streamDirty = true;
+    _scheduleStreamFlush();
   }
 
   void _onUserMessageChunk(String sessionId, String delta) {
@@ -661,8 +687,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     } else {
       _entries.add(_UserMsg(delta));
     }
-    setState(() {});
-    _scrollToBottom();
+    _streamDirty = true;
+    _scheduleStreamFlush();
   }
 
   void _onToolCall(String sessionId, AcpToolCall call) {
@@ -676,8 +702,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     } else {
       _entries.add(_ToolEntry(call));
     }
-    setState(() {});
-    _scrollToBottom();
+    _streamDirty = true;
+    _scheduleStreamFlush();
   }
 
   Future<void> _onPermissionRequest(AcpPermissionRequest req) async {
@@ -813,6 +839,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
     }
     if (mounted) setState(() => _busy = false);
+    _flushStreamNow();
     _scrollToBottom(force: true);
   }
 
@@ -1285,6 +1312,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       });
     } finally {
       if (mounted) setState(() => _busy = false);
+    _flushStreamNow();
     }
   }
 
@@ -1456,7 +1484,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                           }
                           return false;
                         },
-                        child: ListView.builder(
+                        child: _SmoothWheel(
+                          controller: _scroll,
+                          child: ListView.builder(
+                          // Perf: pre-build sebelum viewport; keepAlive otomatis mati
+                          cacheExtent: 600,
+                          addAutomaticKeepAlives: false,
                           controller: _scroll,
                           padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
                           itemCount: _entries.length,
@@ -1472,6 +1505,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             }
                             return w;
                           },
+                        ),
                         ),
                       ),
                       // Navigator kecil: judul pertanyaan yang sedang dilewati.
@@ -2094,7 +2128,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     ? Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          MarkdownWithDiagrams(text: e.text),
+                          _CachedMarkdown(text: e.text),
                           if (links.isNotEmpty) ...[
                             const SizedBox(height: 10),
                             Divider(
@@ -2433,6 +2467,77 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         content: Text('Teks disalin'),
         duration: Duration(seconds: 1),
       ),
+    );
+  }
+}
+
+/// Cache widget markdown per versi teks: instance widget yang identik bikin
+/// Flutter melewati rebuild subtree-nya, jadi markdown tidak di-parse ulang
+/// setiap setState (fatal saat streaming/scroll).
+class _CachedMarkdown extends StatefulWidget {
+  const _CachedMarkdown({required this.text});
+
+  final String text;
+
+  @override
+  State<_CachedMarkdown> createState() => _CachedMarkdownState();
+}
+
+class _CachedMarkdownState extends State<_CachedMarkdown> {
+  Widget? _cached;
+  String? _builtFor;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_builtFor != widget.text) {
+      _builtFor = widget.text;
+      _cached = MarkdownWithDiagrams(text: widget.text);
+    }
+    return _cached!;
+  }
+}
+
+/// Scroll mouse-wheel lembut untuk desktop. Wheel bawaan Windows/macOS
+/// melompat diskrit (terasa patah-patah); di sini delta wheel diubah jadi
+/// animasi pendek easeOutCubic. Mobile (sentuh) langsung pass-through.
+class _SmoothWheel extends StatefulWidget {
+  const _SmoothWheel({required this.controller, required this.child});
+
+  final ScrollController controller;
+  final Widget child;
+
+  @override
+  State<_SmoothWheel> createState() => _SmoothWheelState();
+}
+
+class _SmoothWheelState extends State<_SmoothWheel> {
+  double? _target;
+
+  bool _desktop() =>
+      !kIsWeb &&
+      (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_desktop()) return widget.child;
+    return Listener(
+      onPointerDown: (_) => _target = null, // drag manual: reset target
+      onPointerSignal: (event) {
+        if (event is! PointerScrollEvent) return;
+        final pos = widget.controller.position;
+        if (!pos.hasPixels || !pos.hasContentDimensions) return;
+        final step = event.scrollDelta.dy;
+        if (step == 0) return;
+        final start = _target ?? pos.pixels;
+        final t = (start + step).clamp(0.0, pos.maxScrollExtent);
+        _target = t;
+        pos.animateTo(
+          t,
+          duration: const Duration(milliseconds: 170),
+          curve: Curves.easeOutCubic,
+        );
+      },
+      child: widget.child,
     );
   }
 }
