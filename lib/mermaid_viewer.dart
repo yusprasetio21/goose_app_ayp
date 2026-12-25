@@ -283,17 +283,40 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
   }
 
   void _load() {
-    final html = widget.html;
-    _controller.loadHtmlString(html);
+    _controller.loadHtmlString(_prepareHtml(widget.html));
   }
 
   void _toggleMode() {
     setState(() {
       _desktopMode = !_desktopMode;
       _loading = true;
-      _controller = _createController();
     });
+    // Satu controller dipertahankan: cukup ganti User-Agent + muat ulang.
+    // (Mengganti instance controller bikin platform view tidak re-attach
+    // dengan benar -> toggle terasa mati.)
+    _controller.setUserAgent(_desktopMode ? _desktopUa : null);
     _load();
+  }
+
+  /// Mode desktop: override viewport meta ke lebar 1280 supaya halaman
+  /// merender tata letak desktop lalu di-zoom-out memenuhi layar -
+  /// persis perilaku tombol "Desktop site" di Chrome mobile.
+  String _prepareHtml(String html) {
+    if (!_desktopMode) return html;
+    final re = RegExp(
+      r'<meta[^>]*viewport[^>]*>',
+      caseSensitive: false,
+    );
+    if (re.hasMatch(html)) {
+      return html.replaceAllMapped(
+        re,
+        (_) => '<meta name="viewport" content="width=1280">',
+      );
+    }
+    return html.replaceFirst(
+      RegExp(r'(<head[^>]*>)', caseSensitive: false),
+      r'$1<meta name="viewport" content="width=1280">',
+    );
   }
 
   @override
@@ -342,7 +365,28 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
             ),
           ),
           if (_loading) const LinearProgressIndicator(minHeight: 2),
-          Expanded(child: WebViewWidget(controller: _controller)),
+          Expanded(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: _desktopMode
+                  ? SizedBox.expand(
+                      child: WebViewWidget(controller: _controller),
+                    )
+                  : Container(
+                      margin: const EdgeInsets.symmetric(vertical: 10),
+                      constraints: const BoxConstraints(maxWidth: 420),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color:
+                              Theme.of(context).colorScheme.outlineVariant,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: WebViewWidget(controller: _controller),
+                    ),
+            ),
+          ),
         ],
       ),
     );

@@ -837,7 +837,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           'data': base64Encode(a.bytes!),
           'mimeType': a.mime,
         });
-      } else if (a.bytes != null && _isTextLike(a.name, a.ext)) {
+      } else if (a.bytes != null && _isTextFile(a)) {
         final content = utf8.decode(a.bytes!, allowMalformed: true);
         final clipped = content.length > 12000
             ? content.substring(0, 12000) + '\n...[dipotong]'
@@ -947,118 +947,40 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// Deteksi file teks: blocklist biner (apa pun ekstensi dianggap teks -
+  /// termasuk ekstensi custom), nama khusus tanpa ekstensi, dan guard
+  /// NUL-byte di konten.
   bool _isTextLike(String name, String ext) {
-    // Semua jenis file teks/kode/config yang layak dikirim isinya ke goose.
-    const textExts = {
-      'txt',
-      'md',
-      'markdown',
-      'csv',
-      'tsv',
-      'json',
-      'jsonl',
-      'xml',
-      'html',
-      'htm',
-      'css',
-      'scss',
-      'less',
-      'js',
-      'mjs',
-      'cjs',
-      'ts',
-      'jsx',
-      'tsx',
-      'py',
-      'pyw',
-      'rb',
-      'php',
-      'pl',
-      'sh',
-      'bash',
-      'zsh',
-      'fish',
-      'bat',
-      'cmd',
-      'ps1',
-      'psm1',
-      'sql',
-      'java',
-      'kt',
-      'kts',
-      'gradle',
-      'groovy',
-      'c',
-      'h',
-      'cpp',
-      'cc',
-      'cxx',
-      'hpp',
-      'hxx',
-      'cs',
-      'go',
-      'rs',
-      'swift',
-      'm',
-      'mm',
-      'dart',
-      'lua',
-      'r',
-      'jl',
-      'scala',
-      'ex',
-      'exs',
-      'hs',
-      'erl',
-      'vue',
-      'svelte',
-      'astro',
-      'yaml',
-      'yml',
-      'toml',
-      'ini',
-      'cfg',
-      'conf',
-      'env',
-      'properties',
-      'log',
-      'diff',
-      'patch',
-      'ipynb',
-      'proto',
-      'graphql',
-      'gql',
-      'prisma',
-      'tf',
-      'tfvars',
-      'hcl',
-      'nix',
-      'vim',
-      'asm',
-      's',
-      'sol',
-      'zig',
-      'nim',
-      'coffee',
-      'elm',
-      'pas',
-      'd',
-      'f90',
+    const binaryExts = {
+      'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'ico', 'pdf',
+      'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'zip', 'rar', '7z',
+      'tar', 'gz', 'bz2', 'apk', 'exe', 'dll', 'so', 'dylib', 'jar',
+      'class', 'pyc', 'ttf', 'otf', 'woff', 'woff2', 'eot',
+      'mp3', 'wav', 'ogg', 'flac', 'mp4', 'mov', 'avi', 'mkv', 'webm',
+      'db', 'sqlite', 'bin', 'dat', 'iso', 'psd', 'ai',
     };
-    // File "tanpa ekstensi" yang terkenal juga teks.
+    if (binaryExts.contains(ext)) return false;
     const specialNames = {
-      'dockerfile',
-      'makefile',
-      'license',
-      'readme',
-      'jenkinsfile',
-      'vagrantfile',
-      'rakefile',
-      'gemfile',
-      'procfile',
-      'cmakelists',
+      'dockerfile', 'makefile', 'license', 'readme', 'jenkinsfile',
+      'vagrantfile', 'rakefile', 'gemfile', 'procfile', 'cmakelists',
+      '.gitignore', '.gitattributes', '.env', '.env.local',
     };
-    return textExts.contains(ext) || specialNames.contains(name.toLowerCase());
+    if (specialNames.contains(name.toLowerCase())) return true;
+    // Ekstensi tidak dikenal / tanpa ekstensi -> anggap teks.
+    return true;
+  }
+
+  /// Guard konten: ada NUL byte di awal file = hampir pasti biner,
+  /// jangan dikirim sebagai teks.
+  bool _isTextFile(_Attachment a) {
+    if (!_isTextLike(a.name, a.ext)) return false;
+    final b = a.bytes;
+    if (b == null) return false;
+    final limit = b.length < 8192 ? b.length : 8192;
+    for (var i = 0; i < limit; i++) {
+      if (b[i] == 0) return false;
+    }
+    return true;
   }
 
   bool _isConnectionError(String m) {
@@ -1070,6 +992,37 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         s.contains('timeout');
   }
 
+  // --- Drag & drop file (desktop) -------------------------------------------
+
+  Future<void> _onDragDone(DropDoneDetails details) async {
+    var added = 0;
+    for (final f in details.files) {
+      try {
+        final name = f.name;
+        final ext = (name.contains('.') ? name.split('.').last : '')
+            .toLowerCase();
+        final isImage = ['png', 'jpg', 'jpeg', 'webp', 'gif'].contains(ext);
+        final bytes = await File(f.path).readAsBytes();
+        if (!mounted) return;
+        setState(() {
+          _attachments.add(
+            _Attachment(
+              name: name,
+              path: f.path,
+              mime:
+                  isImage ? _mimeFromName(name, 'image/$ext') : _mimeForExt(ext),
+              bytes: bytes,
+              isImage: isImage,
+            ),
+          );
+        });
+        added++;
+      } catch (e) {
+        _setStatus('Gagal baca ${f.name}: $e', isError: true);
+      }
+    }
+    if (added > 0) _setStatus('$added file dari drag & drop ditambahkan');
+  }
   Future<void> _pickAttachment() async {
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -1128,97 +1081,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
 
       final files = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: [
-          'png',
-          'jpg',
-          'jpeg',
-          'webp',
-          'gif',
-          'pdf',
-          'txt',
-          'md',
-          'markdown',
-          'csv',
-          'tsv',
-          'log',
-          'diff',
-          'patch',
-          'json',
-          'jsonl',
-          'xml',
-          'html',
-          'htm',
-          'css',
-          'scss',
-          'less',
-          'js',
-          'mjs',
-          'cjs',
-          'ts',
-          'jsx',
-          'tsx',
-          'vue',
-          'svelte',
-          'py',
-          'pyw',
-          'rb',
-          'php',
-          'pl',
-          'lua',
-          'r',
-          'jl',
-          'scala',
-          'sh',
-          'bash',
-          'zsh',
-          'fish',
-          'bat',
-          'cmd',
-          'ps1',
-          'psm1',
-          'sql',
-          'graphql',
-          'gql',
-          'proto',
-          'prisma',
-          'tf',
-          'hcl',
-          'ipynb',
-          'java',
-          'kt',
-          'kts',
-          'gradle',
-          'groovy',
-          'c',
-          'h',
-          'cpp',
-          'cc',
-          'cxx',
-          'hpp',
-          'hxx',
-          'cs',
-          'go',
-          'rs',
-          'swift',
-          'm',
-          'mm',
-          'dart',
-          'yaml',
-          'yml',
-          'toml',
-          'ini',
-          'cfg',
-          'conf',
-          'env',
-          'properties',
-          'doc',
-          'docx',
-          'xls',
-          'xlsx',
-          'ppt',
-          'pptx',
-        ],
+        type: FileType.any,
       );
       if (files.isEmpty || !mounted) return;
       for (final f in files) {
