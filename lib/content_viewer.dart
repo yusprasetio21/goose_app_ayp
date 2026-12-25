@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -90,9 +90,9 @@ Future<void> openSmartLink(BuildContext context, String url) async {
   if (trimmed.isEmpty) return;
   final uri = Uri.tryParse(trimmed);
   if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Link tidak valid: $trimmed')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Link tidak valid: $trimmed')));
     return;
   }
 
@@ -111,9 +111,9 @@ Future<void> openSmartLink(BuildContext context, String url) async {
 
   final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
   if (!ok && context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Tidak bisa membuka: $trimmed')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Tidak bisa membuka: $trimmed')));
   }
 }
 
@@ -122,9 +122,9 @@ Future<void> openExternally(BuildContext context, String url) async {
   if (uri == null) return;
   final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
   if (!ok && context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Tidak bisa membuka: $url')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Tidak bisa membuka: $url')));
   }
 }
 
@@ -205,7 +205,11 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
         actions: [
           IconButton(
             tooltip: _desktopMode ? 'Mode mobile' : 'Mode desktop',
-            icon: Icon(_desktopMode ? Icons.phone_iphone_rounded : Icons.desktop_windows_rounded),
+            icon: Icon(
+              _desktopMode
+                  ? Icons.phone_iphone_rounded
+                  : Icons.desktop_windows_rounded,
+            ),
             onPressed: _toggleDesktopMode,
           ),
           IconButton(
@@ -219,9 +223,9 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: widget.url));
               if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Link disalin')),
-                );
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(const SnackBar(content: Text('Link disalin')));
               }
             },
           ),
@@ -270,9 +274,9 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
                   Text(
                     _desktopMode ? 'Desktop' : 'Mobile',
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: Theme.of(context).colorScheme.primary,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      color: Theme.of(context).colorScheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ],
               ),
@@ -287,7 +291,9 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
 
 /// Extracts http(s) URLs from free text.
 final urlRegex = RegExp(
-  r'https?:\/\/[^\s<>\)\]"' "'" r']+',
+  r'https?:\/\/[^\s<>\)\]"'
+  "'"
+  r']+',
   caseSensitive: false,
 );
 
@@ -464,11 +470,7 @@ class PdfViewerPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
             tooltip: 'Simpan / bagikan',
@@ -492,4 +494,3 @@ class PdfViewerPage extends StatelessWidget {
     );
   }
 }
-

@@ -60,9 +60,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             keyboardType: TextInputType.url,
             decoration: const InputDecoration(
               labelText: 'Host / Domain server goose',
-              hintText: 'https://xyz.trycloudflare.com  atau  http://192.168.1.10:3284',
+              hintText:
+                  'https://xyz.trycloudflare.com  atau  http://192.168.1.10:3284',
               border: OutlineInputBorder(),
-              helperText: 'http/https otomatis jadi ws/wss, endpoint /acp ditambahkan otomatis',
+              helperText:
+                  'http/https otomatis jadi ws/wss, endpoint /acp ditambahkan otomatis',
             ),
           ),
           const SizedBox(height: 16),
@@ -73,7 +75,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               labelText: 'Secret key (GOOSE_SERVER__SECRET_KEY)',
               border: const OutlineInputBorder(),
               suffixIcon: IconButton(
-                icon: Icon(_showToken ? Icons.visibility_off : Icons.visibility),
+                icon: Icon(
+                  _showToken ? Icons.visibility_off : Icons.visibility,
+                ),
                 onPressed: () => setState(() => _showToken = !_showToken),
               ),
             ),
@@ -85,7 +89,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               labelText: 'Folder kerja di mesin goose (path absolut)',
               hintText: r'C:\Users\ayp\Documents\FLUTTER',
               border: OutlineInputBorder(),
-              helperText: 'Path di VM/server tempat goose bekerja, bukan path di HP',
+              helperText:
+                  'Path di VM/server tempat goose bekerja, bukan path di HP',
             ),
           ),
           const SizedBox(height: 24),

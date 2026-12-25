@@ -29,16 +29,20 @@ class AcpToolCall {
   String status;
 
   factory AcpToolCall.fromUpdate(Map<String, dynamic> u) => AcpToolCall(
-        toolCallId: (u['toolCallId'] ?? '').toString(),
-        title: u['title']?.toString(),
-        name: u['name']?.toString(),
-        kind: u['kind']?.toString(),
-        status: (u['status'] ?? 'pending').toString(),
-      );
+    toolCallId: (u['toolCallId'] ?? '').toString(),
+    title: u['title']?.toString(),
+    name: u['name']?.toString(),
+    kind: u['kind']?.toString(),
+    status: (u['status'] ?? 'pending').toString(),
+  );
 }
 
 class AcpPermissionOption {
-  AcpPermissionOption({required this.optionId, required this.name, required this.kind});
+  AcpPermissionOption({
+    required this.optionId,
+    required this.name,
+    required this.kind,
+  });
   final String optionId;
   final String name;
   final String kind;
@@ -61,7 +65,12 @@ class AcpPermissionRequest {
 }
 
 class AcpSessionInfo {
-  AcpSessionInfo({required this.sessionId, required this.cwd, this.title, this.updatedAt});
+  AcpSessionInfo({
+    required this.sessionId,
+    required this.cwd,
+    this.title,
+    this.updatedAt,
+  });
 
   final String sessionId;
   final String cwd;
@@ -69,11 +78,11 @@ class AcpSessionInfo {
   final String? updatedAt;
 
   factory AcpSessionInfo.fromJson(Map<String, dynamic> j) => AcpSessionInfo(
-        sessionId: (j['sessionId'] ?? '').toString(),
-        cwd: (j['cwd'] ?? '').toString(),
-        title: j['title']?.toString(),
-        updatedAt: j['updatedAt']?.toString(),
-      );
+    sessionId: (j['sessionId'] ?? '').toString(),
+    cwd: (j['cwd'] ?? '').toString(),
+    title: j['title']?.toString(),
+    updatedAt: j['updatedAt']?.toString(),
+  );
 }
 
 class AcpException implements Exception {
@@ -234,7 +243,9 @@ class AcpClient {
       if (msg.containsKey('error')) {
         final err = msg['error'];
         if (!c.isCompleted) {
-          c.completeError(AcpException('${err is Map ? err['message'] ?? err : err}'));
+          c.completeError(
+            AcpException('${err is Map ? err['message'] ?? err : err}'),
+          );
         }
       } else if (!c.isCompleted) {
         c.complete(msg['result']);
@@ -250,8 +261,10 @@ class AcpClient {
     final method = msg['method'] as String;
     final id = msg['id'];
     if (method == 'session/request_permission') {
-      final params = (msg['params'] ?? <String, dynamic>{}) as Map<String, dynamic>;
-      final toolCall = (params['toolCall'] ?? <String, dynamic>{}) as Map<String, dynamic>;
+      final params =
+          (msg['params'] ?? <String, dynamic>{}) as Map<String, dynamic>;
+      final toolCall =
+          (params['toolCall'] ?? <String, dynamic>{}) as Map<String, dynamic>;
       final rawOpts = (params['options'] as List?) ?? const [];
       final req = AcpPermissionRequest(
         rpcId: id,
@@ -260,11 +273,13 @@ class AcpClient {
         toolKind: toolCall['kind']?.toString(),
         options: rawOpts
             .whereType<Map<String, dynamic>>()
-            .map((o) => AcpPermissionOption(
-                  optionId: (o['optionId'] ?? '').toString(),
-                  name: (o['name'] ?? o['optionId'] ?? '').toString(),
-                  kind: (o['kind'] ?? '').toString(),
-                ))
+            .map(
+              (o) => AcpPermissionOption(
+                optionId: (o['optionId'] ?? '').toString(),
+                name: (o['name'] ?? o['optionId'] ?? '').toString(),
+                kind: (o['kind'] ?? '').toString(),
+              ),
+            )
             .toList(),
       );
       onPermissionRequest?.call(req);
@@ -273,7 +288,10 @@ class AcpClient {
       _send({
         'jsonrpc': '2.0',
         'id': id,
-        'error': {'code': -32601, 'message': 'Client tidak mendukung method: $method'},
+        'error': {
+          'code': -32601,
+          'message': 'Client tidak mendukung method: $method',
+        },
       });
     }
   }
@@ -294,9 +312,11 @@ class AcpClient {
 
   void _onNotification(Map<String, dynamic> msg) {
     if (msg['method'] != 'session/update') return;
-    final params = (msg['params'] ?? <String, dynamic>{}) as Map<String, dynamic>;
+    final params =
+        (msg['params'] ?? <String, dynamic>{}) as Map<String, dynamic>;
     final sessionId = params['sessionId']?.toString() ?? '';
-    final update = (params['update'] ?? <String, dynamic>{}) as Map<String, dynamic>;
+    final update =
+        (params['update'] ?? <String, dynamic>{}) as Map<String, dynamic>;
     switch (update['sessionUpdate']) {
       case 'agent_message_chunk':
         final text = _contentText(update['content']);
@@ -320,7 +340,8 @@ class AcpClient {
   }
 
   static String _contentText(dynamic content) {
-    if (content is Map && content['text'] != null) return content['text'].toString();
+    if (content is Map && content['text'] != null)
+      return content['text'].toString();
     if (content is List) {
       return content.map(_contentText).where((s) => s.isNotEmpty).join();
     }
@@ -341,16 +362,26 @@ class AcpClient {
   }
 
   Future<String> newSession(String cwd) async {
-    final res = await _request('session/new', {'cwd': cwd, 'mcpServers': <dynamic>[]});
+    final res = await _request('session/new', {
+      'cwd': cwd,
+      'mcpServers': <dynamic>[],
+    });
     return (res as Map)['sessionId'].toString();
   }
 
   /// Load an existing session; the agent replays history via session/update.
   Future<void> loadSession(String sessionId, String cwd) async {
-    await _request('session/load', {'sessionId': sessionId, 'cwd': cwd, 'mcpServers': <dynamic>[]});
+    await _request('session/load', {
+      'sessionId': sessionId,
+      'cwd': cwd,
+      'mcpServers': <dynamic>[],
+    });
   }
 
-  Future<List<AcpSessionInfo>> listSessions({String? cwd, String? cursor}) async {
+  Future<List<AcpSessionInfo>> listSessions({
+    String? cwd,
+    String? cursor,
+  }) async {
     final res = await _request('session/list', {
       if (cwd != null && cwd.isNotEmpty) 'cwd': cwd,
       if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
@@ -366,7 +397,10 @@ class AcpClient {
   /// [blocks] = ACP content blocks: teks `{'type':'text','text':...}` dan/atau
   /// gambar `{'type':'image','data':<base64>,'mimeType':'image/png'}`.
   /// Streaming output arrives via onAgentText / onToolCall.
-  Future<String> prompt(String sessionId, List<Map<String, dynamic>> blocks) async {
+  Future<String> prompt(
+    String sessionId,
+    List<Map<String, dynamic>> blocks,
+  ) async {
     final res = await _request('session/prompt', {
       'sessionId': sessionId,
       'prompt': blocks,
@@ -374,7 +408,8 @@ class AcpClient {
     return res is Map ? (res['stopReason']?.toString() ?? '') : '';
   }
 
-  void cancel(String sessionId) => _notify('session/cancel', {'sessionId': sessionId});
+  void cancel(String sessionId) =>
+      _notify('session/cancel', {'sessionId': sessionId});
 
   Future<void> deleteSession(String sessionId) async {
     await _request('session/delete', {'sessionId': sessionId});
