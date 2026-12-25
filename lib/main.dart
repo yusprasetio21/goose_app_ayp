@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -159,6 +160,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _connecting = false;
   bool _busy = false;
   String _status = 'Belum terhubung';
+  bool _statusVisible = true;
+  bool _statusIsError = false;
+  Timer? _statusTimer;
 
   final ImagePicker _picker = ImagePicker();
   final List<_Attachment> _attachments = [];
@@ -226,6 +230,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _statusTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _inputFocus.removeListener(_onInputFocus);
     _inputFocus.dispose();
@@ -238,7 +243,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _setStatus(String s, {bool isError = false}) {
     if (!mounted) return;
+    _statusTimer?.cancel();
+    _statusIsError = isError;
+    _statusVisible = true;
     setState(() => _status = s);
+    // Info sementara (mis. "Terhubung - sesi terakhir dimuat") hilang
+    // sendiri dalam 5 detik; error & status terputus tetap tampil.
+    final persist =
+        isError ||
+        s.startsWith('Terputus') ||
+        s.startsWith('Menyambung') ||
+        s.startsWith('Belum terhubung');
+    if (!persist) {
+      _statusTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted) setState(() => _statusVisible = false);
+      });
+    }
     if (isError) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1068,27 +1088,53 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ),
       body: Column(
         children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest.withOpacity(
-                0.45,
-              ),
-              border: Border(
-                bottom: BorderSide(
-                  color: theme.colorScheme.outlineVariant.withOpacity(0.35),
-                ),
-              ),
-            ),
-            child: Text(
-              _status,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
+          // Status bar: info hilang sendiri, error/terputus tetap tampil,
+          // dan bisa diketuk untuk menutup manual.
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: (_statusVisible || _statusIsError)
+                ? GestureDetector(
+                    onTap: () => setState(() => _statusVisible = false),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerHighest
+                            .withOpacity(0.45),
+                        border: Border(
+                          bottom: BorderSide(
+                            color: theme.colorScheme.outlineVariant.withOpacity(
+                              0.35,
+                            ),
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _status,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Icon(
+                            Icons.close_rounded,
+                            size: 14,
+                            color: theme.colorScheme.onSurfaceVariant
+                                .withOpacity(0.6),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : const SizedBox(width: double.infinity, height: 0),
           ),
           Expanded(
             child: _entries.isEmpty
