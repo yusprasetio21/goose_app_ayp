@@ -124,18 +124,18 @@ class MarkdownWithDiagrams extends StatelessWidget {
               (isDark
                       ? PConfig.darkConfig.textStyle
                       : const PConfig().textStyle)
-                  .copyWith(fontSize: 14.5, height: 1.55),
+                  .copyWith(fontSize: 15.5, height: 1.6),
         ),
         CodeConfig(
           style:
               (isDark ? CodeConfig.darkConfig.style : const CodeConfig().style)
-                  .copyWith(fontSize: 12.5, height: 1.45),
+                  .copyWith(fontSize: 13, height: 1.5),
         ),
         // Blok kode ber-fence: syntax highlight ala VS Code (Dark+).
         PreConfig(
           textStyle: const TextStyle(
             fontFamily: 'monospace',
-            fontSize: 12.5,
+            fontSize: 13,
             height: 1.5,
           ),
           wrapper: (child, code, language) =>

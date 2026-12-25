@@ -290,8 +290,8 @@ class VscCodeBlock extends StatelessWidget {
               TextSpan(
                 style: const TextStyle(
                   fontFamily: 'monospace',
-                  fontSize: 12.5,
-                  height: 1.55,
+                  fontSize: 13,
+                  height: 1.6,
                   color: _default,
                 ),
                 children: _spans(),

@@ -250,22 +250,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   bool _showJumpToBottom = false;
+  bool _autoFollow = true; // false saat user sengaja scroll naik utk membaca
   _UserMsg? _navTarget;
 
-  /// Ikut gulir hanya kalau user memang di dekat dasar; kalau sedang
-  /// membaca pesan lama, jangan "menculik" posisi baca (anti goyang).
+  /// Auto-follow hanya jalan kalau _autoFollow aktif. Begitu user scroll
+  /// naik saat AI menjawab, posisi baca TIDAK diganggu sama sekali.
+  /// Follow hidup lagi lewat tombol panah bawah atau scroll ke dasar.
   void _scrollToBottom({bool force = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
       final pos = _scroll.position;
-      final nearBottom = pos.maxScrollExtent - pos.pixels < 160;
       if (force) {
+        _autoFollow = true;
         pos.animateTo(
           pos.maxScrollExtent,
           duration: const Duration(milliseconds: 320),
           curve: Curves.easeOutCubic,
         );
-      } else if (nearBottom) {
+      } else if (_autoFollow && pos.maxScrollExtent - pos.pixels < 60) {
         pos.jumpTo(pos.maxScrollExtent);
       }
     });
@@ -273,6 +275,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _jumpToBottom() {
     if (!_scroll.hasClients) return;
+    setState(() => _autoFollow = true);
     _scroll.animateTo(
       _scroll.position.maxScrollExtent,
       duration: const Duration(milliseconds: 350),
@@ -283,7 +286,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _onScroll() {
     if (!_scroll.hasClients) return;
     final pos = _scroll.position;
-    final showJump = pos.maxScrollExtent - pos.pixels > 240;
+    final dist = pos.maxScrollExtent - pos.pixels;
+    // User scroll naik saat AI menjawab -> matikan auto-follow (bebas baca).
+    if (dist > 80 && _autoFollow && _busy) _autoFollow = false;
+    // Kembali ke dasar -> hidupkan lagi otomatis.
+    if (dist < 40 && !_autoFollow) _autoFollow = true;
+    final showJump = dist > 240;
     _UserMsg? target;
     if (pos.pixels > 140) {
       for (final e in _entries) {
@@ -1502,11 +1510,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: GestureDetector(
               onLongPress: () => _copyText(e.text),
               child: Container(
+                width: double.infinity,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 10,
                 ),
-                constraints: const BoxConstraints(maxWidth: 560),
                 decoration: BoxDecoration(
                   color: theme.colorScheme.primaryContainer,
                   borderRadius: const BorderRadius.only(
@@ -1588,7 +1596,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         e.text,
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: theme.colorScheme.onPrimaryContainer,
-                          height: 1.45,
+                          fontSize: 15.5,
+                          height: 1.55,
                         ),
                       ),
                   ],
@@ -1618,160 +1627,153 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final links = extractUrls(e.text);
     return Padding(
       padding: const EdgeInsets.only(top: 4, bottom: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 30,
-            height: 30,
-            margin: const EdgeInsets.only(top: 2),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.primaryContainer.withOpacity(0.8),
-              borderRadius: BorderRadius.circular(10),
+      child: GestureDetector(
+        onLongPress: () => _copyText(e.text),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHigh.withOpacity(0.9),
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(6),
+              topRight: Radius.circular(18),
+              bottomLeft: Radius.circular(18),
+              bottomRight: Radius.circular(18),
             ),
-            child: const Center(
-              child: Text('??', style: TextStyle(fontSize: 15)),
+            border: Border.all(
+              color: theme.colorScheme.outlineVariant.withOpacity(0.28),
             ),
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: GestureDetector(
-              onLongPress: () => _copyText(e.text),
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHigh.withOpacity(
-                    0.9,
-                  ),
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(6),
-                    topRight: Radius.circular(18),
-                    bottomLeft: Radius.circular(18),
-                    bottomRight: Radius.circular(18),
-                  ),
-                  border: Border.all(
-                    color: theme.colorScheme.outlineVariant.withOpacity(0.28),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => setState(() {
+                  e.expanded = !e.expanded;
+                  e.userToggled = true;
+                }),
+                child: Row(
                   children: [
-                    InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () => setState(() {
-                        e.expanded = !e.expanded;
-                        e.userToggled = true;
-                      }),
-                      child: Row(
-                        children: [
-                          Text(
-                            'Goose',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: theme.colorScheme.primary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          if (_busy && identical(e, _entries.last)) ...[
-                            const SizedBox(width: 8),
-                            SizedBox(
-                              width: 12,
-                              height: 12,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: theme.colorScheme.primary,
-                              ),
-                            ),
-                          ],
-                          const Spacer(),
-                          if (!e.expanded)
-                            Flexible(
-                              child: Padding(
-                                padding: const EdgeInsets.only(right: 6),
-                                child: Text(
-                                  _streamPreview(e.text),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                    fontStyle: FontStyle.italic,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          AnimatedRotation(
-                            turns: e.expanded ? 0 : -0.25,
-                            duration: const Duration(milliseconds: 180),
-                            child: Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              size: 18,
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          InkWell(
-                            borderRadius: BorderRadius.circular(8),
-                            onTap: () => _copyText(e.text),
-                            child: Padding(
-                              padding: const EdgeInsets.all(2),
-                              child: Icon(
-                                Icons.content_copy_rounded,
-                                size: 15,
-                                color: theme.colorScheme.onSurfaceVariant
-                                    .withOpacity(0.7),
-                              ),
-                            ),
-                          ),
-                        ],
+                    Container(
+                      width: 22,
+                      height: 22,
+                      margin: const EdgeInsets.only(right: 6),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primaryContainer.withOpacity(
+                          0.8,
+                        ),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      child: const Center(
+                        child: Text('??', style: TextStyle(fontSize: 12)),
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    // Accordion: saat dilipat, konten tidak dibangun sehingga
-                    // streaming tidak menggerakkan layout; saat dibuka,
-                    // AnimatedSize bikin pertumbuhannya halus di mata.
-                    AnimatedSize(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      alignment: Alignment.topCenter,
-                      child: e.expanded
-                          ? Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                MarkdownWithDiagrams(text: e.text),
-                                if (links.isNotEmpty) ...[
-                                  const SizedBox(height: 10),
-                                  Divider(
-                                    height: 1,
-                                    color: theme.colorScheme.outlineVariant
-                                        .withOpacity(0.3),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    'Link & file',
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.2,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
-                                    children: links
-                                        .map((u) => _buildLinkChip(u))
-                                        .toList(),
-                                  ),
-                                ],
-                              ],
-                            )
-                          : const SizedBox(width: double.infinity, height: 0),
+                    Text(
+                      'Goose',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (_busy && identical(e, _entries.last)) ...[
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    ],
+                    const Spacer(),
+                    if (!e.expanded)
+                      Flexible(
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Text(
+                            _streamPreview(e.text),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              fontStyle: FontStyle.italic,
+                            ),
+                          ),
+                        ),
+                      ),
+                    AnimatedRotation(
+                      turns: e.expanded ? 0 : -0.25,
+                      duration: const Duration(milliseconds: 180),
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => _copyText(e.text),
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: Icon(
+                          Icons.content_copy_rounded,
+                          size: 15,
+                          color: theme.colorScheme.onSurfaceVariant.withOpacity(
+                            0.7,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
               ),
-            ),
+              const SizedBox(height: 8),
+              // Accordion: saat dilipat, konten tidak dibangun sehingga
+              // streaming tidak menggerakkan layout; saat dibuka,
+              // AnimatedSize bikin pertumbuhannya halus di mata.
+              AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: e.expanded
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          MarkdownWithDiagrams(text: e.text),
+                          if (links.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            Divider(
+                              height: 1,
+                              color: theme.colorScheme.outlineVariant
+                                  .withOpacity(0.3),
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              'Link & file',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: links
+                                  .map((u) => _buildLinkChip(u))
+                                  .toList(),
+                            ),
+                          ],
+                        ],
+                      )
+                    : const SizedBox(width: double.infinity, height: 0),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1911,7 +1913,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final theme = Theme.of(context);
     final streaming = _busy && identical(e, _entries.last);
     return Padding(
-      padding: const EdgeInsets.only(left: 38, top: 2, bottom: 8),
+      padding: const EdgeInsets.only(top: 2, bottom: 8),
       child: Container(
         decoration: BoxDecoration(
           color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.35),
@@ -1980,7 +1982,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             e.text,
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
-                              height: 1.45,
+                              fontSize: 14,
+                              height: 1.5,
                             ),
                           ),
                         )
@@ -2014,7 +2017,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _ => 'berjalan',
     };
     return Padding(
-      padding: const EdgeInsets.only(left: 38, top: 2, bottom: 6),
+      padding: const EdgeInsets.only(top: 2, bottom: 6),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
