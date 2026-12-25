@@ -179,6 +179,141 @@ class _DesktopFontZoomState extends State<_DesktopFontZoom> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Extension picker: daftar built-in extension goose (sumber: docs resmi)
+// ---------------------------------------------------------------------------
+
+class _ExtInfo {
+  const _ExtInfo(this.id, this.name, this.desc,
+      {this.platform = false, this.defaultOn = false});
+  final String id;
+  final String name;
+  final String desc;
+  final bool platform;
+  final bool defaultOn;
+}
+
+const _builtinExts = <_ExtInfo>[
+  _ExtInfo('developer', 'Developer', 'Tool development umum: file & shell',
+      defaultOn: true),
+  _ExtInfo('computercontroller', 'Computer Controller',
+      'Webscraping, cache file, otomasi'),
+  _ExtInfo('memory', 'Memory', 'Goose mengingat preferensimu'),
+  _ExtInfo('tutorial', 'Tutorial', 'Tutorial interaktif goose'),
+  _ExtInfo('autovisualiser', 'Auto Visualiser', 'Visualisasi data otomatis di chat'),
+  _ExtInfo('analyze', 'Analyze', 'Analisis struktur kode & call graph',
+      platform: true, defaultOn: true),
+  _ExtInfo('apps', 'Apps', 'Buat & jalankan app HTML mini', platform: true),
+  _ExtInfo('chatrecall', 'Chat Recall', 'Cari isi chat di semua riwayat sesi',
+      platform: true),
+  _ExtInfo('codemode', 'Code Mode', 'Eksekusi JS untuk tool calling',
+      platform: true),
+  _ExtInfo('extensionmanager', 'Extension Manager',
+      'Kelola extension saat sesi jalan', platform: true, defaultOn: true),
+  _ExtInfo('skills', 'Skills', 'Muat instruksi skill',
+      platform: true, defaultOn: true),
+  _ExtInfo('summon', 'Summon', 'Subagent & sumber pengetahuan',
+      platform: true, defaultOn: true),
+  _ExtInfo('todo', 'Todo', 'Task list & progres lintas sesi', platform: true),
+  _ExtInfo('topofmind', 'Top of Mind', 'Instruksi persisten tiap giliran',
+      platform: true),
+];
+
+/// Bottom sheet pemilih extension (ala goose Desktop).
+/// State toggle disimpan lokal di sheet + mirror di ChatScreen._extEnabled.
+class _ExtensionSheet extends StatefulWidget {
+  const _ExtensionSheet({required this.enabled, required this.onToggle});
+
+  final Map<String, bool> enabled;
+  final void Function(_ExtInfo ext, bool on) onToggle;
+
+  @override
+  State<_ExtensionSheet> createState() => _ExtensionSheetState();
+}
+
+class _ExtensionSheetState extends State<_ExtensionSheet> {
+  late final Map<String, bool> _state = Map.of(widget.enabled);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.75,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Row(
+                children: [
+                  const Icon(Icons.extension_rounded, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Extension',
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+              child: Text(
+                'Toggle dikirim ke agent (via Extension Manager) dan berlaku '
+                'untuk sesi berjalan. Default permanen diatur di VM.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            const Divider(height: 12),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final platform in {false, true}) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+                      child: Text(
+                        platform ? 'PLATFORM' : 'BAWAAN',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.primary,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                    ),
+                    for (final e in _builtinExts
+                        .where((x) => x.platform == platform))
+                      SwitchListTile(
+                        value: _state[e.id] ?? e.defaultOn,
+                        onChanged: (v) {
+                          setState(() => _state[e.id] = v);
+                          widget.onToggle(e, v);
+                        },
+                        title: Text(e.name),
+                        subtitle: Text(
+                          e.desc,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 abstract class _Entry {
   DateTime time = DateTime.now();
 }
@@ -249,6 +384,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   late Settings _settings;
 
   final List<_Entry> _entries = [];
+
+  /// State toggle extension (dari top-bar). Default mengikuti _builtinExts;
+  /// perubahan dikirim ke agent via Extension Manager.
+  final Map<String, bool> _extEnabled = {};
   final TextEditingController _input = TextEditingController();
   final ScrollController _scroll = ScrollController();
 
@@ -853,6 +992,73 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
+  // --- Extension picker (top-bar) -------------------------------------------
+
+  Future<void> _openExtensions() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => _ExtensionSheet(
+        enabled: _extEnabled,
+        onToggle: _toggleExtension,
+      ),
+    );
+  }
+
+  /// Toggle dikirim sebagai prompt ke agent — eksekusinya lewat extension
+  /// bawaan "Extension Manager" (default aktif), sehingga berlaku untuk
+  /// sesi berjalan tanpa restart. Jejaknya transparan di chat.
+  Future<void> _toggleExtension(_ExtInfo ext, bool on) async {
+    setState(() => _extEnabled[ext.id] = on);
+    final aksi = on ? 'AKTIFKAN' : 'MATIKAN';
+    await _sendAgentCommand(
+      'Manajemen extension: $aksi extension "${ext.name}" untuk session ini. '
+      'Gunakan tool extension manager (action enable/disable). '
+      'Balas sesingkat mungkin.',
+    );
+  }
+
+  /// Kirim prompt tanpa lewat composer (dipakai fitur manajemen).
+  Future<void> _sendAgentCommand(String text) async {
+    if (_busy || _connecting) {
+      _setStatus('Tunggu proses berjalan selesai dulu');
+      return;
+    }
+    setState(() {
+      _entries.add(_UserMsg(text));
+      _busy = true;
+    });
+    _scrollToBottom(force: true);
+    String? error;
+    try {
+      if (!_client.isConnected) {
+        _setStatus('Menyambung...');
+        await _reconnect();
+      }
+      if (!_client.isConnected) {
+        throw AcpException('Tidak bisa tersambung ke server');
+      }
+      _sessionId ??= await _client.newSession(_settings.cwd);
+      _settings.lastSessionId = _sessionId!;
+      await _settings.save();
+      await _client.prompt(_sessionId!, [
+        {'type': 'text', 'text': text},
+      ]);
+      _setStatus('Turn selesai');
+    } on AcpException catch (e) {
+      error = e.message;
+    } catch (e) {
+      error = '$e';
+    }
+    if (error != null) {
+      _setStatus(error, isError: true);
+      _entries.add(_InfoMsg('⚠ $error', isError: true));
+    }
+    if (mounted) setState(() => _busy = false);
+    _scrollToBottom(force: true);
+  }
+
   Future<void> _openSessions() async {
     if (!_client.isConnected) {
       _setStatus('Belum terhubung', isError: true);
@@ -1164,6 +1370,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             tooltip: 'Sambung ulang',
             onPressed: _connecting ? null : _reconnect,
             icon: const Icon(Icons.sync),
+          ),
+          IconButton(
+            tooltip: 'Extension',
+            onPressed: _openExtensions,
+            icon: const Icon(Icons.extension_rounded),
           ),
           IconButton(
             tooltip: 'Riwayat sesi',
