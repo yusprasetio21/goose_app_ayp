@@ -31,6 +31,10 @@ dependencies:
   flutter:
     sdk: flutter
 
+  # Xcode 16.0 (Swift 6.0) di macOS 14 tidak mendukung trailing-comma Swift 6.1
+  # yang dipakai shared_preferences_foundation >= 2.6.0, jadi di-pin ke 2.5.7.
+  shared_preferences_foundation: 2.5.7
+
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8

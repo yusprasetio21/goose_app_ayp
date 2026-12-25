@@ -432,6 +432,17 @@ Future<void> openPdfLocally(BuildContext context, String url) async {
   try {
     final f = await _writeTemp(res);
     if (!context.mounted) return;
+    if (Platform.isMacOS) {
+      // flutter_pdfview belum mendukung macOS; buka dengan aplikasi PDF
+      // default sistem (mis. Preview) supaya fitur tetap berfungsi.
+      final r = await Process.run('open', [f.path]);
+      if (r.exitCode != 0) {
+        _showSnack(context, 'Gagal buka PDF: ${r.stderr}', error: true);
+      } else {
+        _showSnack(context, 'PDF dibuka di aplikasi default');
+      }
+      return;
+    }
     await Navigator.push(
       context,
       MaterialPageRoute(

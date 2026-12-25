@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate iOS AppIcon + web icons dari icon bebek (sumber terbesar: mipmap-xxxhdpi 192px)."""
-from PIL import Image
+from PIL import Image, ImageDraw
 import os
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -56,4 +56,29 @@ for name, s, frac in web_items:
 
 src.resize((64, 64), Image.LANCZOS).save(os.path.join(ROOT, "web/favicon.png"), "PNG")
 print("web : favicon.png 64")
+
+# --- macOS AppIcon (rounded-square ala Big Sur; nama file sesuai Contents.json bawaan) ---
+# Pakai sumber terbesar yang ada: iOS 1024 (hasil upscale duck), fallback ke 192px android.
+big = os.path.join(ROOT, "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png")
+src_mac = Image.open(big).convert("RGBA") if os.path.exists(big) else src.convert("RGBA")
+mac_dir = os.path.join(ROOT, "macos/Runner/Assets.xcassets/AppIcon.appiconset")
+mac_sizes = {
+    "app_icon_16.png": 16,
+    "app_icon_32.png": 32,
+    "app_icon_64.png": 64,
+    "app_icon_128.png": 128,
+    "app_icon_256.png": 256,
+    "app_icon_512.png": 512,
+    "app_icon_1024.png": 1024,
+}
+for name, size in mac_sizes.items():
+    inner = round(size * 0.8047)  # ikon rounded-square ~80% dari canvas (grid Apple)
+    img = src_mac.resize((inner, inner), Image.LANCZOS)
+    radius = round(inner * 0.225)
+    mask = Image.new("L", (inner, inner), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, inner - 1, inner - 1], radius=radius, fill=255)
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    out.paste(img, ((size - inner) // 2, (size - inner) // 2), mask)
+    out.save(os.path.join(mac_dir, name), "PNG")
+    print("mac :", name, size)
 print("SELESAI")
