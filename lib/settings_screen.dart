@@ -212,12 +212,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
                     onPressed: () {
-                      // TODO: Add custom model dialog
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Fitur tambah model manual soon™'),
-                        ),
-                      );
+                      _showAddModelDialog();
                     },
                     icon: const Icon(Icons.add_rounded, size: 18),
                     label: const Text('Tambah Model Manual'),
@@ -265,6 +260,110 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
   
+  void _showAddModelDialog() {
+    final nameController = TextEditingController();
+    final providerController = TextEditingController();
+    final modelIdController = TextEditingController();
+    final descriptionController = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return AlertDialog(
+          title: const Text('Tambah Model Manual'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: nameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Nama Model *',
+                    hintText: 'GLM 5.3, Claude Opus, etc.',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: providerController,
+                  decoration: const InputDecoration(
+                    labelText: 'Provider *',
+                    hintText: 'zai_coding_plan, anthropic, openai, etc.',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: modelIdController,
+                  decoration: const InputDecoration(
+                    labelText: 'Model ID *',
+                    hintText: 'glm-5.3, claude-opus-4, gpt-4, etc.',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: descriptionController,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Deskripsi (opsional)',
+                    hintText: 'Model ini bagus untuk...',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final name = nameController.text.trim();
+                final provider = providerController.text.trim();
+                final modelId = modelIdController.text.trim();
+                final desc = descriptionController.text.trim();
+
+                if (name.isEmpty || provider.isEmpty || modelId.isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Nama, Provider, dan Model ID wajib diisi'),
+                    ),
+                  );
+                  return;
+                }
+
+                setState(() {
+                  widget.settings.models.add(ModelConfig(
+                    id: 'manual_${DateTime.now().millisecondsSinceEpoch}',
+                    name: name,
+                    provider: provider,
+                    modelId: modelId,
+                    description: desc,
+                  ));
+                  _selectedModelIndex = widget.settings.models.length - 1;
+                });
+
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Model "$name" ditambahkan ✓'),
+                    backgroundColor: theme.colorScheme.primary,
+                  ),
+                );
+              },
+              child: const Text('Tambah'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   void _selectedIndexChanged(int? newValue) {
     if (newValue != null) {
       setState(() {
