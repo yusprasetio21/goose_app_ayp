@@ -316,14 +316,11 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
       appBar: AppBar(
         title: Row(
           children: [
-            if (isGitHub)
-              Icon(
-                Icons.code_rounded,
-                color: Colors.orange,
-                size: 18,
-              ),
-            const SizedBox(width: 8),
-            Text(title),
+            if (isGitHub) ...[
+              const Icon(Icons.code_rounded, color: Colors.orange, size: 18),
+              const SizedBox(width: 8),
+            ],
+            Expanded(child: Text(title)), // Fix overflow dengan Expanded
           ],
         ),
         actions: [
