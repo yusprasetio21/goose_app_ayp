@@ -19,6 +19,7 @@ import 'content_viewer.dart';
 import 'mermaid_viewer.dart';
 import 'plugin_registry.dart';
 import 'plugin_screen.dart';
+import 'scheduler_screen.dart';
 import 'settings_screen.dart';
 import 'settings_store.dart';
 
@@ -1399,6 +1400,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   /// Kirim prompt tanpa lewat composer (dipakai fitur manajemen).
+  // --- Scheduler: jalankan perintah VM via chat -------------------------
+
+  Future<void> _runVmCommand(String prompt) async {
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    if (_busy || _connecting) {
+      _setStatus('Tunggu proses berjalan selesai dulu', isError: true);
+      return;
+    }
+    _input.text = prompt;
+    await _send();
+  }
+
   // --- Fase 2: instal plugin dari katalog via agent (di chat) -----------
 
   Future<void> _installPluginFromCatalog(
@@ -1816,6 +1829,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               );
             },
             icon: const Icon(Icons.widgets_outlined),
+          ),
+          IconButton(
+            tooltip: 'Scheduler (job terjadwal)',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => SchedulerScreen(onCommand: _runVmCommand),
+                ),
+              );
+            },
+            icon: const Icon(Icons.schedule_outlined),
           ),
           IconButton(
             tooltip: 'Extension',
