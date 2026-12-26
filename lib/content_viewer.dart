@@ -72,6 +72,9 @@ String labelForUrl(String url) {
 }
 
 IconData iconForUrl(String url) {
+  final uri = Uri.tryParse(url);
+  final isGitHub = uri != null && uri.host.contains('github.com');
+  
   switch (classifyUrl(url)) {
     case LinkKind.pdf:
       return Icons.picture_as_pdf_outlined;
@@ -80,6 +83,8 @@ IconData iconForUrl(String url) {
     case LinkKind.image:
       return Icons.image_outlined;
     case LinkKind.web:
+      if (isGitHub) return Icons.code_rounded;
+      return Icons.public;
     case LinkKind.unknown:
       return Icons.public;
   }
@@ -143,9 +148,18 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
   var _progress = 0;
   late String _currentUrl;
   bool _desktopMode = false;
+  int _tapCount = 0; // Double tap untuk toggle full screen/keyboard
 
   static const _desktopUa =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+
+  /// Enhanced user agent with platform info for better compatibility
+  String get _userAgent {
+    if (_desktopMode) return _desktopUa;
+    // For mobile, add platform-specific suffix for webview apps
+    final ua = 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
+    return ua;
+  }
 
   @override
   void initState() {
@@ -159,7 +173,7 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
     return WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(const Color(0xFF111111))
-      ..setUserAgent(_desktopMode ? _desktopUa : null)
+      ..setUserAgent(_userAgent)
       ..setNavigationDelegate(
         NavigationDelegate(
           onProgress: (p) {
@@ -171,7 +185,8 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
           onPageFinished: (_) {
             if (mounted) setState(() => _loading = false);
           },
-          onWebResourceError: (_) {
+          onWebResourceError: (error) {
+            print('WebView Error: $error');
             if (mounted) setState(() => _loading = false);
           },
         ),
@@ -188,21 +203,72 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
     _controller.loadRequest(Uri.parse(_currentUrl));
   }
 
+  /// Try to render as GitHub page if it's a GitHub URL
+  bool _isGitHubUrl(String url) {
+    final uri = Uri.tryParse(url);
+    return uri != null && uri.host.contains('github.com');
+  }
+
+  /// Force GitHub raw content rendering for better preview
+  String _improveGitHubUrl(String url) {
+    if (!_isGitHubUrl(url)) return url;
+    
+    // If it's a blob URL, convert to raw.githubusercontent.com
+    if (url.contains('/blob/')) {
+      return url.replaceAll('/blob/', '/raw/');
+    }
+    
+    // If it's just repo URL without file path, try README.md
+    final parts = url.split('/').where((s) => s.isNotEmpty).toList();
+    if (parts.length >= 4) {
+      // Format: github.com/user/repo
+      return '$url.githubusercontent.com/${parts[parts.length-1]}/raw/HEAD/README.md';
+    }
+    
+    return url;
+  }
+
   @override
   Widget build(BuildContext context) {
     final kind = classifyUrl(widget.url);
-    final title = switch (kind) {
-      LinkKind.pdf => 'PDF Viewer',
-      LinkKind.office => 'Dokumen',
-      LinkKind.image => 'Gambar',
-      LinkKind.web => 'Web View',
-      LinkKind.unknown => 'Viewer',
-    };
+    final isGitHub = _isGitHubUrl(widget.url);
+    
+    final title = isGitHub
+        ? 'GitHub Preview'
+        : switch (kind) {
+            LinkKind.pdf => 'PDF Viewer',
+            LinkKind.office => 'Dokumen',
+            LinkKind.image => 'Gambar',
+            LinkKind.web || LinkKind.unknown => 'Web View',
+          };
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(title),
+        title: Row(
+          children: [
+            if (isGitHub)
+              Icon(
+                Icons.code_rounded,
+                color: Colors.orange,
+                size: 18,
+              ),
+            const SizedBox(width: 8),
+            Text(title),
+          ],
+        ),
         actions: [
+          // GitHub specific action: view code structure
+          if (isGitHub)
+            IconButton(
+              tooltip: 'Lihat struktur kode (API)',
+              icon: const Icon(Icons.account_tree_rounded),
+              onPressed: () async {
+                // Could fetch repository info here
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Fitur soon™: Explore repos')),
+                );
+              },
+            ),
           IconButton(
             tooltip: _desktopMode ? 'Mode mobile' : 'Mode desktop',
             icon: Icon(
@@ -249,39 +315,89 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
       ),
       body: Column(
         children: [
+          // Progress bar at top
           if (_loading)
             LinearProgressIndicator(
               value: _progress > 0 ? _progress / 100 : null,
               minHeight: 2,
+              backgroundColor: Theme.of(context).colorScheme.surface,
             ),
+          
+          // URL bar/disclosure
           Material(
             color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Row(
-                children: [
-                  Icon(iconForUrl(widget.url), size: 14),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      widget.url,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
+            child: InkWell(
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => Scaffold(
+                      appBar: AppBar(title: const Text('URL')),
+                      body: SingleChildScrollView(
+                        padding: const EdgeInsets.all(16),
+                        child: SelectableText(
+                          widget.url,
+                          style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Text(
-                    _desktopMode ? 'Desktop' : 'Mobile',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: Theme.of(context).colorScheme.primary,
-                      fontWeight: FontWeight.w600,
+                );
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(iconForUrl(widget.url), size: 14),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        widget.url,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    if (isGitHub)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.orange.withOpacity(0.2),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.code, size: 12, color: Colors.orange),
+                            const SizedBox(width: 4),
+                            Text(
+                              'GitHub',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: Colors.orange,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    const SizedBox(width: 8),
+                    Text(
+                      _desktopMode ? 'Desktop' : 'Mobile',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.expand_less, size: 14),
+                  ],
+                ),
               ),
             ),
           ),
+          
           Expanded(child: WebViewWidget(controller: _controller)),
         ],
       ),
