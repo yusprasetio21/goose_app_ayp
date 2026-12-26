@@ -131,6 +131,19 @@ class MarkdownWithDiagrams extends StatelessWidget {
               (isDark ? CodeConfig.darkConfig.style : const CodeConfig().style)
                   .copyWith(fontSize: 13, height: 1.5),
         ),
+        // Tabel: bisa digeser horizontal saat melebihi lebar layar (potret).
+        TableConfig(
+          wrapper: (table) => SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: table,
+          ),
+          headerStyle: const TextStyle(
+            fontSize: 13,
+            height: 1.45,
+            fontWeight: FontWeight.w600,
+          ),
+          bodyStyle: const TextStyle(fontSize: 13, height: 1.45),
+        ),
         // Blok kode ber-fence: syntax highlight ala VS Code (Dark+).
         PreConfig(
           textStyle: const TextStyle(

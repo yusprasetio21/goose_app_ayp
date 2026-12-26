@@ -13,6 +13,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'acp_client.dart';
+import 'chat_store.dart';
 import 'code_highlight.dart';
 import 'content_viewer.dart';
 import 'mermaid_viewer.dart';
@@ -388,6 +389,8 @@ class _ExtensionSheetState extends State<_ExtensionSheet> {
 
 abstract class _Entry {
   DateTime time = DateTime.now();
+  // Sudah tersimpan di DB lokal (mencegah duplikat saat persist ulang).
+  bool saved = false;
 }
 
 class _Attachment {
@@ -464,6 +467,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final ScrollController _scroll = ScrollController();
 
   String? _sessionId;
+  // Sesi yang sudah ditinggalkan lewat "Sesi baru" - stream-nya diabaikan
+  // supaya tidak bocor/menimpa chat yang baru.
+  final Set<String> _archivedSessions = {};
   bool _connecting = false;
   bool _busy = false;
   String _status = 'Belum terhubung';
@@ -584,6 +590,114 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// Auto-follow hanya jalan kalau _autoFollow aktif. Begitu user scroll
   /// naik saat AI menjawab, posisi baca TIDAK diganggu sama sekali.
   /// Follow hidup lagi lewat tombol panah bawah atau scroll ke dasar.
+  // --- Penyimpanan riwayat lokal (SQLite) -------------------------------
+
+  /// Simpan semua entri yang belum tersimpan ke DB lokal.
+  Future<void> _persistEntries() async {
+    final sid = _sessionId;
+    if (sid == null || sid.isEmpty) return;
+    for (final e in _entries) {
+      if (e.saved) continue;
+      e.saved = true;
+      try {
+        if (e is _UserMsg) {
+          await ChatStore.saveMessage(sid, 'user', e.text);
+        } else if (e is _AssistantMsg) {
+          await ChatStore.saveMessage(sid, 'assistant', e.text);
+        } else if (e is _ThoughtMsg) {
+          await ChatStore.saveMessage(sid, 'thought', e.text);
+        } else if (e is _ToolEntry) {
+          await ChatStore.saveMessage(
+            sid,
+            'tool',
+            e.call.title ?? e.call.name ?? 'tool',
+            extra: e.call.toolCallId,
+          );
+        } else if (e is _InfoMsg) {
+          await ChatStore.saveMessage(sid, 'info', e.text);
+        }
+      } catch (_) {
+        e.saved = false; // gagal -> coba lagi turn berikutnya
+      }
+    }
+    // Judul sesi = prompt user pertama.
+    try {
+      final users = _entries.whereType<_UserMsg>().toList();
+      if (users.isNotEmpty) {
+        await ChatStore.upsertSession(sid, users.first.text);
+      }
+    } catch (_) {}
+  }
+
+  /// Muat riwayat sesi dari DB lokal. true kalau ada isinya.
+  Future<bool> _loadEntriesFromLocal(String sid) async {
+    try {
+      final rows = await ChatStore.loadMessages(sid);
+      if (rows.isEmpty) return false;
+      final loaded = <_Entry>[];
+      for (final r in rows) {
+        final kind = (r['kind'] ?? '').toString();
+        final content = (r['content'] ?? '').toString();
+        final extra = (r['extra'] ?? '').toString();
+        switch (kind) {
+          case 'user':
+            loaded.add(_UserMsg(content)..saved = true);
+            break;
+          case 'assistant':
+            loaded.add(_AssistantMsg(content)..saved = true);
+            break;
+          case 'thought':
+            loaded.add(_ThoughtMsg(content)..saved = true);
+            break;
+          case 'tool':
+            loaded.add(
+              _ToolEntry(
+                AcpToolCall(
+                  toolCallId: extra,
+                  title: content,
+                  status: 'completed',
+                ),
+              )..saved = true,
+            );
+            break;
+          default:
+            loaded.add(_InfoMsg(content)..saved = true);
+        }
+      }
+      if (!mounted) return true;
+      setState(() {
+        _entries
+          ..clear()
+          ..addAll(loaded);
+        for (final e in _entries) {
+          if (e is _AssistantMsg) e.expanded = true;
+        }
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Langsung lompat ke pesan terbaru tanpa animasi (riwayat lokal).
+  void _jumpToLatestInstant() {
+    _autoFollow = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+    });
+  }
+
+  bool _isSessionGone(String m) {
+    final s = m.toLowerCase();
+    return s.contains('not found') ||
+        s.contains('unknown session') ||
+        s.contains('invalid session') ||
+        s.contains('no such session') ||
+        s.contains('tidak ditemukan');
+  }
+
   void _scrollToBottom({bool force = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
@@ -667,17 +781,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
 
       final last = _settings.lastSessionId;
-      if (last.isNotEmpty && _client.supportsLoadSession) {
-        try {
-          await _client.loadSession(last, _settings.cwd);
-          // Riwayat bukan streaming: buka semua lipatan jawaban.
-          for (final e in _entries) {
-            if (e is _AssistantMsg) e.expanded = true;
+      if (last.isNotEmpty) {
+        if (await _loadEntriesFromLocal(last)) {
+          // Riwayat dari DB lokal: instan, tanpa replay server.
+          _sessionId = last;
+          _jumpToLatestInstant();
+        } else if (_client.supportsLoadSession) {
+          try {
+            await _client.loadSession(last, _settings.cwd);
+            // Riwayat bukan streaming: buka semua lipatan jawaban.
+            for (final e in _entries) {
+              if (e is _AssistantMsg) e.expanded = true;
+            }
+            setState(() => _sessionId = last);
+            _jumpToLatestInstant();
+            _setStatus('Terhubung ✓ — sesi terakhir dimuat');
+          } catch (_) {
+            // session may no longer exist; start fresh
           }
-          setState(() => _sessionId = last);
-          _setStatus('Terhubung ✓ — sesi terakhir dimuat');
-        } catch (_) {
-          // session may no longer exist; start fresh
         }
       }
     } catch (e) {
@@ -694,6 +815,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _newChat() {
     setState(() {
+      // Arsipkan sesi lama agar update telat dari dia tidak bocor ke sini.
+      final old = _sessionId;
+      if (old != null && old.isNotEmpty) _archivedSessions.add(old);
       _sessionId = null;
       _entries.clear();
       _navTarget = null;
@@ -729,7 +853,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _onAgentText(String sessionId, String delta) {
-    if (_sessionId == null) _sessionId = sessionId;
+    if (_sessionId == null) {
+      // Jangan mengadopsi sesi lama yang sudah ditinggalkan (Sesi baru).
+      if (_archivedSessions.contains(sessionId)) return;
+      _sessionId = sessionId;
+    }
     if (sessionId != _sessionId) return; // update dari sesi lain, abaikan dulu
     if (_entries.isNotEmpty && _entries.last is _AssistantMsg) {
       (_entries.last as _AssistantMsg).text += delta;
@@ -741,7 +869,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _onAgentThought(String sessionId, String delta) {
-    if (_sessionId == null) _sessionId = sessionId;
+    if (_sessionId == null) {
+      if (_archivedSessions.contains(sessionId)) return;
+      _sessionId = sessionId;
+    }
     if (sessionId != _sessionId) return;
     if (_entries.isNotEmpty && _entries.last is _ThoughtMsg) {
       (_entries.last as _ThoughtMsg).text += delta;
@@ -754,6 +885,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _onUserMessageChunk(String sessionId, String delta) {
     // Dipakai saat replay history (session/load).
+    if (_sessionId != null && sessionId != _sessionId) return;
     if (_entries.isNotEmpty && _entries.last is _UserMsg) {
       final last = _entries.last as _UserMsg;
       _entries[_entries.length - 1] = _UserMsg(last.text + delta);
@@ -765,7 +897,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _onToolCall(String sessionId, AcpToolCall call) {
-    if (_sessionId == null) _sessionId = sessionId;
+    if (_sessionId == null) {
+      if (_archivedSessions.contains(sessionId)) return;
+      _sessionId = sessionId;
+    }
     if (sessionId != _sessionId) return;
     final idx = _entries.indexWhere(
       (e) => e is _ToolEntry && e.call.toolCallId == call.toolCallId,
@@ -879,8 +1014,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _sessionId ??= await _client.newSession(_settings.cwd);
         _settings.lastSessionId = _sessionId!;
         await _settings.save();
+        await _persistEntries(); // simpan prompt user ke DB lokal
 
-        final stop = await _client.prompt(_sessionId!, blocks);
+        String? stop;
+        try {
+          stop = await _client.prompt(_sessionId!, blocks);
+        } on AcpException catch (e) {
+          if (_isSessionGone(e.message)) {
+            // Sesi lama hilang dari server (mis. server restart):
+            // buat sesi BARU, jangan biarkan prompt nyasar ke sesi lain.
+            _setStatus('Sesi lama tidak ada - membuat sesi baru...');
+            _sessionId = await _client.newSession(_settings.cwd);
+            _settings.lastSessionId = _sessionId!;
+            await _settings.save();
+            await _persistEntries();
+            stop = await _client.prompt(_sessionId!, blocks);
+          } else {
+            rethrow;
+          }
+        }
         // Stream selesai: buka lipatan jawaban terakhir (kalau user tidak
         // mengaturnya sendiri) - AnimatedSize bikin transisinya halus.
         final ai = _entries.lastIndexWhere((e) => e is _AssistantMsg);
@@ -890,6 +1042,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             setState(() => m.expanded = true);
           }
         }
+        await _persistEntries(); // simpan hasil turn ke DB lokal
         _setStatus('Turn selesai ($stop)');
         error = null;
         break;
@@ -1212,9 +1365,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _sessionId ??= await _client.newSession(_settings.cwd);
       _settings.lastSessionId = _sessionId!;
       await _settings.save();
+      await _persistEntries(); // simpan prompt user ke DB lokal
       await _client.prompt(_sessionId!, [
         {'type': 'text', 'text': text},
       ]);
+      await _persistEntries(); // simpan hasil turn ke DB lokal
       _setStatus('Turn selesai');
     } on AcpException catch (e) {
       error = e.message;
@@ -1245,8 +1400,26 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     try {
       sessions = await _client.listSessions(cwd: _settings.cwd);
     } catch (e) {
-      _setStatus('Gagal ambil riwayat: $e', isError: true);
-      return;
+      // Server gagal: tampilkan riwayat dari DB lokal (SQLite).
+      try {
+        final rows = await ChatStore.listSessions();
+        sessions = rows
+            .map(
+              (r) => AcpSessionInfo(
+                sessionId: (r['session_id'] ?? '').toString(),
+                cwd: _settings.cwd,
+                title: (r['title'] ?? '').toString(),
+              ),
+            )
+            .where((s) => s.sessionId.isNotEmpty)
+            .toList();
+      } catch (_) {
+        sessions = const [];
+      }
+      if (sessions.isEmpty) {
+        _setStatus('Gagal ambil riwayat: $e', isError: true);
+        return;
+      }
     }
     if (!mounted) return;
     final selected = await showModalBottomSheet<AcpSessionInfo>(
@@ -1352,6 +1525,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                               );
                             });
                           }
+                          try {
+                            await ChatStore.deleteSession(s.sessionId);
+                          } catch (_) {}
                           if (_sessionId == s.sessionId && mounted) {
                             setState(() {
                               _sessionId = null;
@@ -1430,6 +1606,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _entries.clear();
       _sessionId = selected.sessionId;
     });
+
+    // Dari DB lokal: instan tanpa replay server.
+    var fromLocal = false;
+    try {
+      fromLocal = await _loadEntriesFromLocal(selected.sessionId);
+    } catch (_) {}
+    if (fromLocal) {
+      _settings.lastSessionId = selected.sessionId;
+      await _settings.save();
+      if (!mounted) return;
+      setState(() => _status = 'Sesi dimuat (lokal)');
+      _jumpToLatestInstant();
+      setState(() => _busy = false);
+      return;
+    }
 
     try {
       await _client.loadSession(
