@@ -415,7 +415,7 @@ class _PluginScreenState extends State<PluginScreen> {
     }
     if (_ghError != null) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        padding: const EdgeInsets.all(16),
         child: Column(
           children: [
             Icon(Icons.wifi_off_rounded, color: theme.colorScheme.error),
@@ -455,12 +455,7 @@ class _PluginScreenState extends State<PluginScreen> {
                   ),
                 ),
               ),
-              Text(
-                'urut ★',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
+              // Hapus label "urut ★" agar tidak overflow
             ],
           ),
         ),
@@ -572,7 +567,7 @@ class _PluginScreenState extends State<PluginScreen> {
                   icon: const Icon(Icons.open_in_new, size: 18),
                   onPressed: () => openSmartLink(context, r.htmlUrl),
                 ),
-                const Spacer(),
+                Expanded(child: Container()), // Spacer tanpa overflow
                 FilledButton.tonalIcon(
                   style: FilledButton.styleFrom(
                     visualDensity: VisualDensity.compact,
