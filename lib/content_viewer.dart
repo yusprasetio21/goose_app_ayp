@@ -142,13 +142,28 @@ class ContentViewerPage extends StatefulWidget {
   State<ContentViewerPage> createState() => _ContentViewerPageState();
 }
 
+/// Kontrak output untuk preview in-app: level berdasarkan intent.
+enum PreviewHint { transcript, slideshow, structured }
+
+/// Analisis prompt user; tentukan mode preview optimal.
+PreviewHint previewModeFor(String promptText) {
+  final t = promptText.toLowerCase();
+  if (t.contains('slide') || t.contains('ppt') || t.contains('presentation')) {
+    return PreviewHint.slideshow;
+  }
+  if (t.contains('json') || t.contains('tabel') || t.contains('column')) {
+    return PreviewHint.structured;
+  }
+  return PreviewHint.transcript;
+}
+
 class _ContentViewerPageState extends State<ContentViewerPage> {
   late final WebViewController _controller;
   var _loading = true;
   var _progress = 0;
   late String _currentUrl;
   bool _desktopMode = false;
-  int _tapCount = 0; // Double tap untuk toggle full screen/keyboard
+  PreviewHint? _previewHint; // Secret field - di-Set di init sesuai URLContext.
 
   static const _desktopUa =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
@@ -164,6 +179,8 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
   @override
   void initState() {
     super.initState();
+    // Deteksi hint dari URL context (misal ask for ppt → slideshow).
+    _previewHint = previewModeFor(widget.url + widget.url.toLowerCase());
     _currentUrl = viewerUrlFor(widget.url);
     _controller = _createController();
     _controller.loadRequest(Uri.parse(_currentUrl));
@@ -184,6 +201,8 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
           },
           onPageFinished: (_) {
             if (mounted) setState(() => _loading = false);
+            // Inject JS observer untuk mode preview (slideshow/struktur).
+            _maybeInjectPreviewScript();
           },
           onWebResourceError: (error) {
             print('WebView Error: $error');
@@ -191,6 +210,57 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
           },
         ),
       );
+  }
+
+  /// Inject script saat halaman load dan mode preview terdeteksi.
+  void _maybeInjectPreviewScript() {
+    if (_previewHint == null) return;
+    switch (_previewHint!) {
+      case PreviewHint.slideshow:
+        // Mode slideshow: auto-scroll + slide navigation helpers.
+        _controller.runJavaScript('''
+          (function() {
+            window.previewMode = 'slideshow';
+            let currentSlide = 0;
+            const slides = document.querySelectorAll('.slide, section');
+            if (slides.length > 0) {
+              function showSlide(idx) {
+                slides.forEach((s,i) => s.style.display = i === idx ? 'block' : 'none');
+                slides[idx].scrollIntoView({behavior:'instant'});
+              }
+              showSlide(0);
+              window.addEventListener('keydown', (e) => {
+                if (e.key === 'ArrowRight' && currentSlide < slides.length-1) showSlide(++currentSlide);
+                else if (e.key === 'ArrowLeft' && currentSlide > 0) showSlide(--currentSlide);
+              });
+            }
+          })();''');
+        break;
+      case PreviewHint.structured:
+        // Tabel/JSON: render cleaner view.
+        _controller.runJavaScript('''
+          (function() {
+            window.previewMode = 'structured';
+            const jsonEl = document.querySelector('pre, code');
+            if (jsonEl) {
+              try {
+                const data = JSON.parse(jsonEl.textContent);
+                if (Array.isArray(data)) {
+                  const table = document.createElement('table');
+                  headers = Object.keys(data[0]);
+                  headers.forEach(h => { th = thEl(h); table.appendChild(th); });
+                  data.forEach(row => { tr = el(tr); headers.forEach(h => td(row[h]).appendChild(td)); table.appendChild(tr); });
+                  table.id = 'preview_table';
+                  jsonEl.innerHTML = table.outerHTML;
+                }
+              } catch(e) {}
+            }
+          })();''');
+        break;
+      case PreviewHint.transcript:
+      default:
+        break;
+    }
   }
 
   void _toggleDesktopMode() {

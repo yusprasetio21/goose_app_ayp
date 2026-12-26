@@ -1080,7 +1080,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _busy = true;
       _attachments.clear();
     });
-    _scrollToBottom(force: true);
 
     final blocks = <Map<String, dynamic>>[];
     final textParts = <String>[];
@@ -1445,6 +1444,114 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     } catch (e) {
       _setStatus('Gagal memilih file: $e', isError: true);
     }
+  }
+
+  /// Menu prompt cepat: format untuk preview in-app.
+  void _showPromptExamplesMenu() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            Container(
+              margin: const EdgeInsets.only(bottom: 4),
+              width: 32,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: Text(
+                'Pilih kontrak output:',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
+              ),
+            ),
+            _buildPromptExampleItem(
+              ctx: ctx,
+              icon: Icons.slideshow_outlined,
+              title: 'Slide HTML viewer (PPT)',
+              subtitle: 'Output HTML slide standalone — preview WebView',
+              prompt: 'Buat slide HTML (1280×720) untuk topik {isi}. '
+                  'JANGAN jalankan Python, JANGAN buat file .pptx, JANGAN pakai tool eksekusi kode. '
+                  'Balas dengan potongan HTML ini saja untuk tiap slide: '
+                  '<section class="slide" style="width:1280px;height:720px;overflow:hidden;padding:56px;">'
+                  '<h1>Judul</h1><ul><li>poin (maks 5, maks 12 kata/poin)</li></ul></section> '
+                  'Inline CSS saja, satu palet warna konsisten antar slide, tanpa markdown, tanpa <script>.',
+            ),
+            _buildPromptExampleItem(
+              ctx: ctx,
+              icon: Icons.data_object_rounded,
+              title: 'Slide JSON (siap export/edit)',
+              subtitle: 'Terstruktur → dipakai buat editor + export PPTX',
+              prompt: 'Balas HANYA JSON valid tanpa penjelasan/markdown: '
+                  '{"theme":"ocean","slides":['
+                  '{"layout":"cover","title":"","subtitle":""},'
+                  '{"layout":"bullets","title":"","points":[""]},'
+                  '{"layout":"two_column","title":"","left":[""],"right":[""]},'
+                  '{"layout":"big_number","title":"","number":"","caption":""}'
+                  ']} '
+                  'Maks 8 slide, maks 5 poin/slide, tiap poin maks 12 kata.',
+            ),
+            _buildPromptExampleItem(
+              ctx: ctx,
+              icon: Icons.table_chart_outlined,
+              title: 'Tabel / data',
+              subtitle: 'JSON tabel yang bisa dipreview',
+              prompt: 'Balas HANYA JSON: {"title":"","columns":[""],"rows":[[""]]} '
+                  'maks 10 baris. Tanpa python, tanpa chart library, tanpa membuat file.',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _insertPromptExample(String prompt) {
+    final cur = _input.text.trim();
+    setState(() {
+      _input.text = cur.isEmpty ? prompt : '$cur\n\n$prompt';
+      _input.selection = TextSelection.collapsed(offset: _input.text.length);
+    });
+  }
+
+  Widget _buildPromptExampleItem({
+    required BuildContext ctx,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required String prompt,
+  }) {
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: Text(subtitle, style: const TextStyle(fontSize: 13)),
+      trailing: const Icon(Icons.add_rounded, size: 18),
+      onTap: () {
+        Navigator.pop(ctx);
+        _insertPromptExample(prompt);
+        _showSnackBg('Prompt ditambahkan ke kolom tulis — edit/kirim', false);
+      },
+    );
+  }
+
+  void _showSnackBg(String msg, bool error) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: error ? Theme.of(context).colorScheme.error : null,
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   String _mimeFromName(String name, String? reported) {
@@ -2259,6 +2366,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
+                  IconButton(
+                    tooltip: 'Contoh prompt: PPT/Preview',
+                    onPressed: _busy || _connecting ? null : _showPromptExamplesMenu,
+                    icon: Icon(
+                      Icons.description_outlined,
+                      color: theme.colorScheme.secondary,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                  ),
                   IconButton(
                     tooltip: 'Lampirkan file / foto',
                     onPressed: _busy || _connecting ? null : _pickAttachment,
