@@ -12,6 +12,16 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 ///   initialize, session/new, session/prompt, session/update (notif),
 ///   session/request_permission (server->client), session/load,
 ///   session/list, session/cancel.
+///
+/// Model switching (implemented over ACP `session/set_config_option`,
+/// configId "model", supported by goose >= ~1.30):
+///   session/new response contains `configOptions` with a `model` entry
+///   (type select) whose `options` = daftar model provider aktif, dan
+///   `currentValue` = model yang sedang dipakai sesi. Setting value baru =
+///   ganti model TANPA restart app / sesi, berlaku untuk prompt berikutnya.
+///
+/// Also: goose custom methods `_goose/unstable/*` (defaults/read, defaults/save)
+/// are used for provider/model info in settings.
 
 class AcpToolCall {
   AcpToolCall({
@@ -85,6 +95,29 @@ class AcpSessionInfo {
   );
 }
 
+/// One model entry from a session `configOptions` (provider inventory).
+class AcpModelOption {
+  AcpModelOption({required this.value, required this.name});
+  final String value;
+  final String name;
+}
+
+/// All model-relevant info extracted from ACP `session/new`.
+class AcpSessionContext {
+  AcpSessionContext({required this.sessionId, this.provider = '', this.currentModel = '', this.models = const []});
+
+  final String sessionId;
+
+  /// Provider aktif sesi (e.g. 'custom_ddk').
+  final String provider;
+
+  /// Model yang sedang dipakai sesi.
+  final String currentModel;
+
+  /// Daftar model dari inventory provider aktif.
+  final List<AcpModelOption> models;
+}
+
 class AcpException implements Exception {
   AcpException(this.message);
   final String message;
@@ -102,6 +135,9 @@ class AcpClient {
   /// Filled from the `initialize` response.
   Map<String, dynamic>? agentCapabilities;
 
+  /// Model info cache dari sesi aktif (dibuat saat _connectAndResume / new bg).
+  AcpSessionContext? activeContext;
+
   void Function(String sessionId, String delta)? onAgentText;
   void Function(String sessionId, String delta)? onAgentThought;
   void Function(String sessionId, String delta)? onUserMessageChunk;
@@ -109,6 +145,7 @@ class AcpClient {
   void Function(AcpPermissionRequest req)? onPermissionRequest;
   void Function(String message, {bool isError})? onLog;
   void Function()? onDisconnected;
+  void Function(AcpSessionContext ctx)? onModelsDiscovered;
 
   bool get isConnected => _channel != null;
 
@@ -330,6 +367,11 @@ class AcpClient {
         final text = _contentText(update['content']);
         if (text.isNotEmpty) onUserMessageChunk?.call(sessionId, text);
         break;
+      case 'config_option_update':
+        // Server memberi tahu opsi sesi berubah (mis. model digantisession).
+        final opts = update['configOptions'];
+        _absorbContext(sessionId, opts);
+        break;
       case 'tool_call':
       case 'tool_call_update':
         onToolCall?.call(sessionId, AcpToolCall.fromUpdate(update));
@@ -348,6 +390,51 @@ class AcpClient {
     return '';
   }
 
+  // ----- Config-options (model) handling -----
+
+  /// Dari respons session/new (atau config_option_update), ekstrak provider,
+  /// model aktif, dan daftar model. Dipanggil juga saat sinkronisasi/bgCreate.
+  void _absorbContext(String sessionId, dynamic configOptions) {
+    if (configOptions is! List) return;
+    String provider = '';
+    String currentModel = '';
+    final models = <AcpModelOption>[];
+    for (final raw in configOptions) {
+      if (raw is! Map) continue;
+      final id = raw['id']?.toString() ?? '';
+      final values = <AcpModelOption>[];
+      final rawOpts = raw['options'];
+      if (rawOpts is List) {
+        for (final o in rawOpts) {
+          if (o is Map) {
+            final v = (o['value'] ?? '').toString();
+            if (v.isEmpty) continue;
+            values.add(
+              AcpModelOption(
+                value: v,
+                name: (o['name'] ?? v).toString(),
+              ),
+            );
+          }
+        }
+      }
+      if (id == 'model') {
+        currentModel = (raw['currentValue'] ?? '').toString();
+        models.addAll(values);
+      } else if (id == 'provider') {
+        provider = (raw['currentValue'] ?? '').toString();
+      }
+    }
+    if (provider.isEmpty && models.isEmpty && currentModel.isEmpty) return;
+    activeContext = AcpSessionContext(
+      sessionId: sessionId,
+      provider: provider,
+      currentModel: currentModel,
+      models: models,
+    );
+    onModelsDiscovered?.call(activeContext!);
+  }
+
   // ----- High-level ACP calls -----
 
   Future<void> initialize() async {
@@ -361,21 +448,64 @@ class AcpClient {
     }
   }
 
-  Future<String> newSession(String cwd) async {
+  /// Buat sesi baru. [model] opsional: kalau diisi, sesi langsung dibuat
+  /// dengan model tsb (via session/set_config_option) tanpa perlu restart.
+  Future<String> newSession(String cwd, {String? model}) async {
     final res = await _request('session/new', {
       'cwd': cwd,
       'mcpServers': <dynamic>[],
     });
-    return (res as Map)['sessionId'].toString();
+    if (res is Map) {
+      _absorbContext((res['sessionId'] ?? '').toString(), res['configOptions']);
+    }
+    final sessionId = (res as Map)['sessionId'].toString();
+    final wanted = model?.trim() ?? '';
+    if (wanted.isNotEmpty) {
+      await setModel(sessionId, wanted);
+    }
+    return sessionId;
+  }
+
+  /// Ganti model utk sesi berjalan via ACP `session/set_config_option`
+  /// (configId "model") — goose terbaru mendukung ini; model baru langsung
+  /// berlaku utk prompt berikutnya TANPA restart app/sesi.
+  Future<String?> setModel(String sessionId, String model) async {
+    final wanted = model.trim();
+    if (wanted.isEmpty) return null;
+    try {
+      final res = await _request('session/set_config_option', {
+        'sessionId': sessionId,
+        'configId': 'model',
+        'value': wanted,
+      });
+      _absorbContext(sessionId, (res is Map) ? res['configOptions'] : null);
+      return null; // sukses, token langsung aktif utk prompt berikutnya
+    } catch (e) {
+      // Server lama belum punya session/set_config_option: caller bisa
+      // fallback membuat sesi baru dengan model terpilih.
+      throw AcpException('Gagal ganti model: $e');
+    }
+  }
+
+  AcpSessionContext? getSessionContext([String? sessionId]) {
+    final ctx = activeContext;
+    if (ctx == null) return null;
+    if (sessionId == null || ctx.sessionId.isEmpty || ctx.sessionId == sessionId) {
+      return ctx;
+    }
+    return null;
   }
 
   /// Load an existing session; the agent replays history via session/update.
   Future<void> loadSession(String sessionId, String cwd) async {
-    await _request('session/load', {
+    final res = await _request('session/load', {
       'sessionId': sessionId,
       'cwd': cwd,
       'mcpServers': <dynamic>[],
     });
+    if (res is Map) {
+      _absorbContext(sessionId, res['configOptions']);
+    }
   }
 
   Future<List<AcpSessionInfo>> listSessions({

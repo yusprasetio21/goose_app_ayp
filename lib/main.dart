@@ -468,6 +468,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final ScrollController _scroll = ScrollController();
 
   String? _sessionId;
+  // Sesi terhubung (deteksi perubahan host/token pasca-edit settings).
+  String? _connectedServer;
+  String? _connectedToken;
+
+  /// Model yang dipakai sesi berjalan (isi dari ACP configOptions waktu sesi
+  /// dibuat/diubah) — tampil di subtitle appbar.
+  String? _sessionModel;
   // Sesi yang sudah ditinggalkan lewat "Sesi baru" - stream-nya diabaikan
   // supaya tidak bocor/menimpa chat yang baru.
   final Set<String> _archivedSessions = {};
@@ -526,6 +533,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _client.onPermissionRequest = _onPermissionRequest;
     _client.onLog = (msg, {isError = false}) =>
         _setStatus(msg, isError: isError);
+    _client.onModelsDiscovered = _onModelsDiscovered;
     _client.onDisconnected = () {
       if (mounted) {
         setState(() {
@@ -773,6 +781,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       await _client.connect(
         AcpClient.buildSocketUrl(_settings.serverUrl, token: _settings.token),
       );
+      _connectedServer = _settings.serverUrl;
+      _connectedToken = _settings.token;
       await _client.initialize();
       final caps = <String>[];
       if (_client.supportsLoadSession) caps.add('resume');
@@ -787,6 +797,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           // Riwayat dari DB lokal: instan, tanpa replay server.
           _sessionId = last;
           _jumpToLatestInstant();
+          // Terapkan model pilihan ke sesi yang di-resume (paired dgn model
+          // tersimpan bila ada). Kalau server belum support, abaikan saja -
+          // prompt pertama akan memakai model default bridge.
+          final sel = _settings.selectedModel;
+          if (sel.isNotEmpty) {
+            try {
+              await _client.setModel(last, sel);
+              _sessionModel = sel;
+            } catch (_) {}
+          }
         } else if (_client.supportsLoadSession) {
           try {
             await _client.loadSession(last, _settings.cwd);
@@ -797,6 +817,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             setState(() => _sessionId = last);
             _jumpToLatestInstant();
             _setStatus('Terhubung ✓ — sesi terakhir dimuat');
+            final sel = _settings.selectedModel;
+            if (sel.isNotEmpty) {
+              try {
+                await _client.setModel(last, sel);
+                _sessionModel = sel;
+              } catch (_) {}
+            }
           } catch (_) {
             // session may no longer exist; start fresh
           }
@@ -812,6 +839,98 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _reconnect() async {
     await _client.disconnect();
     await _connectAndResume();
+  }
+
+  /// Dipanggil ACP callback saat server Reporting daftar model (session/new
+  /// / config_option_update). Simpan ke settings + kabari chat kalau model
+  /// aktif sesi beda dengan pilihan user (biasanya tidak perlu - server set
+  /// sendiri saat _applyModel dipanggil).
+  void _onModelsDiscovered(AcpSessionContext ctx) {
+    if (ctx.provider.isEmpty && ctx.currentModel.isEmpty) return;
+    final before = _settings.models.length;
+    for (final m in ctx.models) {
+      _settings.upsertModel(ModelConfig.fromBridge(m.value, name: m.name));
+    }
+    _sessionModel = ctx.currentModel;
+    // Simpan model terpilih kalau sesuai (biar tetap konsisten cold-start);
+    // kalau kosong biarkan pilihan user.
+    if (ctx.currentModel.isNotEmpty) {
+      _settings.selectedModel = ctx.currentModel;
+      unawaited(_settings.save());
+    } else if (_settings.models.length != before) {
+      unawaited(_settings.save());
+    }
+  }
+
+  /// Terapkan model ke sesi yang sedang berjalan TANPA restart app/chat.
+  /// Belum ada sesi aktif -> cukup simpan pilihan; server tidak dukung
+  /// set_config_option -> fallback sesi baru dgn model tsb (chat lama aman
+  /// di Riwayat sesi).
+  Future<bool> _applyModel(String model, {bool quiet = false}) async {
+    final sel = model.trim();
+    if (sel.isEmpty) return true;
+    _settings.selectModel(sel);
+    await _settings.save();
+    if (!quiet) _setStatus('Mengganti model ke $sel ...');
+
+    final sid = _sessionId;
+    if (sid == null || sid.isEmpty || _archivedSessions.contains(sid)) {
+      // Belum ada sesi aktif: pilihan disimpan, sesi baru memakai model ini.
+      if (!quiet) _setStatus('Model $sel aktif - dipakai di prompt berikutnya');
+      return true;
+    }
+    try {
+      await _client.setModel(sid, sel);
+      _sessionModel = sel;
+      if (!quiet) _setStatus('Model diganti ke $sel ✓');
+      setState(() {});
+      return true;
+    } on AcpException {
+      // Server lama / tidak dukung set_config_option -> fallback sesi baru.
+      // Model tetap tersimpan; sesi baru dibuat dgn model tsb (chat lama
+      // tetap terlihat di Riwayat sesi).
+      _setStatus('Server tidak support ganti model live — membuat sesi baru dgn model ini ...');
+      try {
+        _archivedSessions.add(sid);
+        _sessionId = null;
+        _sessionId = await _client.newSession(_settings.cwd, model: sel);
+        _settings.lastSessionId = _sessionId!;
+        await _settings.save();
+        _setStatus('Model $sel aktif (sesi baru) ✓');
+        setState(() {});
+        return true;
+      } catch (e2) {
+        _setStatus('Gagal ganti model: $e2', isError: true);
+        return false;
+      }
+    }
+  }
+
+  /// Ambil daftar model dari bridge goose secara live: pakai cache context
+  /// sesi kalau ada; kalau belum ada koneksi, bikin probe session sekali
+  /// pakai (lalu dihapus) supaya daftar model provider aktif kebaca.
+  Future<List<ModelConfig>> _discoverModelsFromBridge() async {
+    if (!_client.isConnected) return const [];
+    final sel = _settings.selectedModel;
+    final ctx = _client.activeContext;
+    if (ctx != null && ctx.models.isNotEmpty) {
+      return ctx.models
+          .map((m) => ModelConfig.fromBridge(m.value, name: m.name))
+          .toList();
+    }
+    // Probe: session baru sekali pakai -> daftar model provider aktif kebaca.
+    final probeId = await _client.newSession(_settings.cwd, model: sel);
+    try {
+      // Hapus probe agar tidak bikin sampah riwayat di VM.
+      await _client.deleteSession(probeId);
+    } catch (_) {}
+    final ctx2 = _client.activeContext;
+    if (ctx2 != null && ctx2.models.isNotEmpty) {
+      return ctx2.models
+          .map((m) => ModelConfig.fromBridge(m.value, name: m.name))
+          .toList();
+    }
+    return const [];
   }
 
   void _newChat() {
@@ -1012,7 +1131,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (!_client.isConnected) {
           throw AcpException('Tidak bisa tersambung ke server');
         }
-        _sessionId ??= await _client.newSession(_settings.cwd);
+        _sessionId ??= await _client.newSession(
+          _settings.cwd,
+          model: _settings.selectedModel,
+        );
         _settings.lastSessionId = _sessionId!;
         await _settings.save();
         await _persistEntries(); // simpan prompt user ke DB lokal
@@ -1025,7 +1147,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             // Sesi lama hilang dari server (mis. server restart):
             // buat sesi BARU, jangan biarkan prompt nyasar ke sesi lain.
             _setStatus('Sesi lama tidak ada - membuat sesi baru...');
-            _sessionId = await _client.newSession(_settings.cwd);
+            _sessionId = await _client.newSession(
+              _settings.cwd,
+              model: _settings.selectedModel,
+            );
             _settings.lastSessionId = _sessionId!;
             await _settings.save();
             await _persistEntries();
@@ -1417,7 +1542,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!_client.isConnected) {
         throw AcpException('Tidak bisa tersambung ke server');
       }
-      _sessionId ??= await _client.newSession(_settings.cwd);
+      _sessionId ??= await _client.newSession(
+        _settings.cwd,
+        model: _settings.selectedModel,
+      );
       _settings.lastSessionId = _sessionId!;
       await _settings.save();
       await _persistEntries(); // simpan prompt user ke DB lokal
@@ -1706,12 +1834,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _openSettings() async {
-    final saved = await Navigator.push<bool>(
+    final res = await Navigator.push<bool>(
       context,
-      MaterialPageRoute(builder: (_) => SettingsScreen(settings: _settings)),
+      MaterialPageRoute(
+        builder: (_) => SettingsScreen(
+          settings: _settings,
+          discoverModels: _discoverModelsFromBridge,
+          onApplyModel: (m) => _applyModel(m),
+        ),
+      ),
     );
-    if (saved == true) {
-      await _reconnect();
+    if (res == true) {
+      // Reconnect hanya perlu kalau host/token berubah (bukan model/cwd).
+      if (_settings.serverUrl != _connectedServer ||
+          _settings.token != _connectedToken) {
+        await _reconnect();
+      } else {
+        _setStatus('Pengaturan tersimpan ✓');
+        if (mounted) setState(() {});
+      }
     }
   }
 
@@ -1754,9 +1895,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          _client.isConnected
+                          (_client.isConnected
                               ? 'Terhubung'
-                              : (_connecting ? 'Menyambung' : 'Offline'),
+                              : (_connecting ? 'Menyambung' : 'Offline')) +
+                              (_sessionModel?.isNotEmpty == true
+                                  ? ' · $_sessionModel'
+                                  : ''),
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
