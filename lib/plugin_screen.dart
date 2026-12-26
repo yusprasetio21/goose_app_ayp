@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'content_viewer.dart';
+import 'github_plugins.dart';
 import 'plugin_registry.dart';
 
 /// Fase 1: Katalog plugin goose.
-/// - Lihat plugin official (bawaan goose) + komunitas populer (MCP).
+/// - Komunitas: daftar plugin MCP terpopuler di GitHub (urut bintang,
+///   bisa scroll + muat lebih) -> tinggal copy URL atau tambah langsung.
 /// - Tambah plugin custom dari link GitHub + perintah instalasi.
 /// - Metadata lengkap per plugin. Instalasi ke VM menyusul di Fase 2.
 class PluginScreen extends StatefulWidget {
@@ -21,6 +24,13 @@ class _PluginScreenState extends State<PluginScreen> {
   String _filter = 'Semua'; // Semua | Terpasang | Official | Komunitas
   bool _loading = true;
 
+  // --- GitHub: plugin MCP terpopuler (urut bintang) ---
+  List<GhRepo> _ghRepos = [];
+  int _ghPage = 1;
+  bool _ghLoading = false;
+  bool _ghLoadingMore = false;
+  String? _ghError;
+
   @override
   void initState() {
     super.initState();
@@ -36,6 +46,51 @@ class _PluginScreenState extends State<PluginScreen> {
       _installed = installed;
       _loading = false;
     });
+  }
+
+  Future<void> _loadGithubTop({bool reset = false}) async {
+    if (_ghLoading || _ghLoadingMore) return;
+    if (reset) {
+      setState(() {
+        _ghLoading = true;
+        _ghError = null;
+      });
+    } else {
+      setState(() => _ghLoadingMore = true);
+    }
+    try {
+      final page = reset ? 1 : _ghPage + 1;
+      final repos = await GithubPlugins.fetchTopMcp(page: page, perPage: 20);
+      if (!mounted) return;
+      setState(() {
+        if (reset) {
+          _ghRepos = repos;
+        } else {
+          // Hilangkan duplikat antar halaman.
+          final known = _ghRepos.map((e) => e.fullName).toSet();
+          _ghRepos = [
+            ..._ghRepos,
+            ...repos.where((r) => !known.contains(r.fullName)),
+          ];
+        }
+        _ghPage = page;
+        _ghLoading = false;
+        _ghLoadingMore = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _ghError = '$e';
+        _ghLoading = false;
+        _ghLoadingMore = false;
+      });
+    }
+  }
+
+  void _ensureGithubLoaded() {
+    if (_ghRepos.isEmpty && !_ghLoading && _ghError == null) {
+      _loadGithubTop(reset: true);
+    }
   }
 
   List<PluginMeta> get _all {
@@ -61,10 +116,19 @@ class _PluginScreenState extends State<PluginScreen> {
     return out.toList();
   }
 
-  Future<void> _addCustomDialog() async {
-    final urlC = TextEditingController();
-    final nameC = TextEditingController();
-    final descC = TextEditingController();
+  void _copyUrl(String url) {
+    Clipboard.setData(ClipboardData(text: url));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('URL dicopy: $url')));
+  }
+
+  Future<void> _addCustomDialog({GhRepo? prefill}) async {
+    final urlC = TextEditingController(text: prefill?.htmlUrl ?? '');
+    final nameC = TextEditingController(
+      text: prefill?.fullName.split('/').lastOrNull ?? '',
+    );
+    final descC = TextEditingController(text: prefill?.description ?? '');
     final cmdC = TextEditingController();
 
     final ok = await showModalBottomSheet<bool>(
@@ -83,7 +147,9 @@ class _PluginScreenState extends State<PluginScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Tambah Plugin dari GitHub',
+              prefill == null
+                  ? 'Tambah Plugin dari GitHub'
+                  : 'Tambah: ${prefill.fullName}',
               style: Theme.of(
                 ctx,
               ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
@@ -179,7 +245,7 @@ class _PluginScreenState extends State<PluginScreen> {
       description: descC.text.trim().isEmpty
           ? 'Plugin custom dari $url'
           : descC.text.trim(),
-      author: 'Custom',
+      author: prefill?.fullName.split('/').firstOrNull ?? 'Custom',
       type: type,
       command: type == PluginType.mcpHttp
           ? ''
@@ -190,7 +256,7 @@ class _PluginScreenState extends State<PluginScreen> {
       url: type == PluginType.mcpHttp ? cmd : '',
       source: url,
       official: false,
-      category: 'Custom',
+      category: prefill == null ? 'Custom' : 'GitHub ★${prefill.starsLabel}',
       custom: true,
     );
     setState(() => _custom = [..._custom.where((p) => p.id != id), meta]);
@@ -294,7 +360,7 @@ class _PluginScreenState extends State<PluginScreen> {
                       ? 'Sudah terpasang di VM'
                       : 'Instal ke VM (Fase 2)',
                 ),
-                onPressed: _installed.contains(p.id) ? null : null,
+                onPressed: null,
               ),
               if (p.custom) ...[
                 const SizedBox(height: 8),
@@ -338,9 +404,200 @@ class _PluginScreenState extends State<PluginScreen> {
     );
   }
 
+  // --- Seksi "Terpopuler di GitHub" (tab Komunitas) ---
+
+  Widget _buildGithubSection(ThemeData theme) {
+    if (_ghLoading) {
+      return const Padding(
+        padding: EdgeInsets.all(32),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_ghError != null) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        child: Column(
+          children: [
+            Icon(Icons.wifi_off_rounded, color: theme.colorScheme.error),
+            const SizedBox(height: 8),
+            Text(
+              'Gagal memuat plugin populer:\n$_ghError',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('Coba lagi'),
+              onPressed: () {
+                setState(() => _ghError = null);
+                _loadGithubTop(reset: true);
+              },
+            ),
+          ],
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+          child: Row(
+            children: [
+              const Text('🔥', style: TextStyle(fontSize: 16)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Plugin Terpopuler di GitHub',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Text(
+                'urut ★',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Text(
+            'Baca-baca dulu: repo MCP server bintang terbanyak. '
+            'Ketuk + untuk tambah ke katalog, atau copy URL-nya.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        for (final r in _ghRepos) _buildGhCard(theme, r),
+        if (_ghLoadingMore)
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(
+              child: SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.expand_more, size: 18),
+              label: const Text('Muat 20 berikutnya'),
+              onPressed: () => _loadGithubTop(),
+            ),
+          ),
+        const Divider(height: 20, indent: 16, endIndent: 16),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+          child: Text(
+            'Katalog Komunitas',
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGhCard(ThemeData theme, GhRepo r) {
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 8, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    r.fullName,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Icon(
+                  Icons.star_rounded,
+                  size: 16,
+                  color: Colors.amber.shade700,
+                ),
+                const SizedBox(width: 3),
+                Text(
+                  r.starsLabel,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (r.language.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    r.language,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              r.description.isEmpty ? '(tanpa deskripsi)' : r.description,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Copy URL',
+                  icon: const Icon(Icons.copy_rounded, size: 18),
+                  onPressed: () => _copyUrl(r.htmlUrl),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Buka repo',
+                  icon: const Icon(Icons.open_in_new, size: 18),
+                  onPressed: () => openSmartLink(context, r.htmlUrl),
+                ),
+                const Spacer(),
+                FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => _addCustomDialog(prefill: r),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Tambah'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final showGh = _filter == 'Komunitas' && _query.trim().isEmpty;
+    if (showGh) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _ensureGithubLoaded();
+      });
+    }
     final items = _all;
     return Scaffold(
       appBar: AppBar(
@@ -348,14 +605,14 @@ class _PluginScreenState extends State<PluginScreen> {
         actions: [
           IconButton(
             tooltip: 'Tambah plugin (GitHub)',
-            onPressed: _addCustomDialog,
+            onPressed: () => _addCustomDialog(),
             icon: const Icon(Icons.add_link),
           ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         heroTag: 'add_plugin',
-        onPressed: _addCustomDialog,
+        onPressed: () => _addCustomDialog(),
         icon: const Icon(Icons.add_link),
         label: const Text('Dari GitHub'),
       ),
@@ -401,99 +658,98 @@ class _PluginScreenState extends State<PluginScreen> {
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
-                : items.isEmpty
-                ? Center(
-                    child: Text(
-                      'Tidak ada plugin.\nTambahkan dari GitHub lewat tombol bawah.',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 90),
-                    itemCount: items.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 6),
-                    itemBuilder: (context, i) {
-                      final p = items[i];
-                      final inst = _installed.contains(p.id);
-                      return Card(
-                        margin: EdgeInsets.zero,
-                        child: ListTile(
-                          onTap: () => _openDetail(p),
-                          leading: Stack(
-                            children: [
-                              Container(
-                                width: 40,
-                                height: 40,
-                                decoration: BoxDecoration(
-                                  color: theme
-                                      .colorScheme
-                                      .surfaceContainerHighest
-                                      .withOpacity(0.6),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Icon(switch (p.type) {
-                                  PluginType.builtin => Icons.verified_outlined,
-                                  PluginType.mcpStdio => Icons.terminal_rounded,
-                                  PluginType.mcpHttp => Icons.cloud_outlined,
-                                }, size: 22),
-                              ),
-                              if (inst)
-                                Positioned(
-                                  right: -2,
-                                  bottom: -2,
-                                  child: CircleAvatar(
-                                    radius: 7,
-                                    backgroundColor: theme.colorScheme.primary,
-                                    child: const Icon(
-                                      Icons.check,
-                                      size: 10,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          title: Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  p.name,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              if (p.official) ...[
-                                const SizedBox(width: 6),
-                                Icon(
-                                  Icons.verified,
-                                  size: 15,
-                                  color: theme.colorScheme.primary,
-                                ),
-                              ],
-                            ],
-                          ),
-                          subtitle: Text(
-                            p.description,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: Text(
-                            p.category,
-                            style: theme.textTheme.labelSmall?.copyWith(
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(0, 4, 0, 90),
+                    children: [
+                      if (showGh) _buildGithubSection(theme),
+                      if (items.isEmpty && !showGh)
+                        Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            'Tidak ada plugin.\nTambahkan dari GitHub lewat tombol bawah.',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodyMedium?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
-                        ),
-                      );
-                    },
+                        )
+                      else
+                        for (final p in items)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 3, 12, 3),
+                            child: _buildCatalogCard(theme, p),
+                          ),
+                    ],
                   ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildCatalogCard(ThemeData theme, PluginMeta p) {
+    final inst = _installed.contains(p.id);
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ListTile(
+        onTap: () => _openDetail(p),
+        leading: Stack(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest.withOpacity(
+                  0.6,
+                ),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(switch (p.type) {
+                PluginType.builtin => Icons.verified_outlined,
+                PluginType.mcpStdio => Icons.terminal_rounded,
+                PluginType.mcpHttp => Icons.cloud_outlined,
+              }, size: 22),
+            ),
+            if (inst)
+              Positioned(
+                right: -2,
+                bottom: -2,
+                child: CircleAvatar(
+                  radius: 7,
+                  backgroundColor: theme.colorScheme.primary,
+                  child: const Icon(Icons.check, size: 10, color: Colors.white),
+                ),
+              ),
+          ],
+        ),
+        title: Row(
+          children: [
+            Flexible(
+              child: Text(
+                p.name,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            if (p.official) ...[
+              const SizedBox(width: 6),
+              Icon(Icons.verified, size: 15, color: theme.colorScheme.primary),
+            ],
+          ],
+        ),
+        subtitle: Text(
+          p.description,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: Text(
+          p.category,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
       ),
     );
   }
