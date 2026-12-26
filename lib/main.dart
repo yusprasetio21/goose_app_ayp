@@ -17,6 +17,7 @@ import 'chat_store.dart';
 import 'code_highlight.dart';
 import 'content_viewer.dart';
 import 'mermaid_viewer.dart';
+import 'plugin_registry.dart';
 import 'plugin_screen.dart';
 import 'settings_screen.dart';
 import 'settings_store.dart';
@@ -1398,6 +1399,61 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   /// Kirim prompt tanpa lewat composer (dipakai fitur manajemen).
+  // --- Fase 2: instal plugin dari katalog via agent (di chat) -----------
+
+  Future<void> _installPluginFromCatalog(
+    PluginMeta meta,
+    Map<String, String> envValues,
+  ) async {
+    // Balik ke halaman chat supaya proses instalasi kelihatan langsung.
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    if (_busy || _connecting) {
+      _setStatus('Tunggu proses berjalan selesai dulu', isError: true);
+      return;
+    }
+    _input.text = _pluginInstallPrompt(meta, envValues);
+    await _send();
+    // Turn selesai: catat plugin terpasang di HP.
+    try {
+      final inst = await PluginStore.loadInstalled();
+      inst.add(meta.id);
+      await PluginStore.saveInstalled(inst);
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  String _pluginInstallPrompt(PluginMeta meta, Map<String, String> env) {
+    final safeId = meta.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '-');
+    final dir = r'C:\Users\Admin\goose-plugins';
+    final cmd = meta.runLabel;
+    final envLines = env.isEmpty
+        ? '(tidak ada API key)'
+        : env.entries.map((e) => '  - ${e.key}=${e.value}').join('\n');
+    return 'TUGAS: instal plugin goose "${meta.name}" di VM ini. '
+        'Kerjakan langkah berurutan tanpa bertanya ulang.\n\n'
+        'INFO PLUGIN:\n'
+        '- ID: ${meta.id}\n'
+        '- Source: ${meta.source.isNotEmpty ? meta.source : '(tidak ada)'}\n'
+        '- Jenis: ${meta.typeLabel}\n'
+        '- Perintah jalan: ${cmd.isEmpty ? '(lihat Source)' : cmd}\n'
+        '- API key/env:\n$envLines\n\n'
+        'LANGKAH:\n'
+        '1. Buat folder $dir\\$safeId\\ kalau belum ada.\n'
+        '2. Simpan metadata ke file $dir\\$safeId\\plugin.yaml '
+        '(id, name, version, author, jenis, perintah jalan, source, tanggal).\n'
+        '3. Siapkan dependency: kalau perintah pakai npx cek "node --version"; '
+        'kalau pakai uvx cek "uv --version" (kalau belum ada: pip install uv); '
+        'kalau Source adalah repo yang perlu di-clone, git clone ke folder tadi.\n'
+        '4. Daftarkan sebagai extension goose: cek dulu "goose mcp add --help" '
+        'untuk syntax yang benar, lalu tambahkan dengan perintah di atas. '
+        'JANGAN mengubah extension lain yang sudah ada.\n'
+        '5. Verifikasi plugin terdaftar (goose mcp list atau cara lain).\n'
+        '6. Perbarui indeks $dir\\installed.json: tambah entry id + timestamp '
+        '(buat file kalau belum ada, pertahankan entry lama).\n'
+        '7. Laporkan ringkas: BERHASIL/GAGAL, kendala, dan cara memakai '
+        'plugin ini di sesi baru.';
+  }
+
   Future<void> _sendAgentCommand(String text) async {
     if (_busy || _connecting) {
       _setStatus('Tunggu proses berjalan selesai dulu');
@@ -1731,69 +1787,33 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 12,
-        title: Row(
-          children: [
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: const Center(
-                child: Text('🦆', style: TextStyle(fontSize: 18)),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Goose Aye',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
-                  Row(
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: _statusColor(),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          _client.isConnected
-                              ? 'Terhubung'
-                              : (_connecting ? 'Menyambung' : 'Offline'),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
+        title: const Text(
+          'Goose Aye',
+          style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
         ),
         actions: [
           IconButton(
-            tooltip: 'Sambung ulang',
+            tooltip: _client.isConnected
+                ? 'Terhubung - ketuk untuk sambung ulang'
+                : 'Sambung ulang',
             onPressed: _connecting ? null : _reconnect,
-            icon: const Icon(Icons.sync),
+            icon: Badge(
+              isLabelVisible: true,
+              smallSize: 9,
+              backgroundColor: _statusColor(),
+              offset: const Offset(3, -3),
+              child: const Icon(Icons.sync),
+            ),
           ),
           IconButton(
             tooltip: 'Plugin (katalog)',
             onPressed: () {
-              Navigator.of(
-                context,
-              ).push(MaterialPageRoute(builder: (_) => const PluginScreen()));
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      PluginScreen(onInstall: _installPluginFromCatalog),
+                ),
+              );
             },
             icon: const Icon(Icons.widgets_outlined),
           ),
