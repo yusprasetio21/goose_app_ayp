@@ -17,6 +17,7 @@ import 'chat_store.dart';
 import 'code_highlight.dart';
 import 'content_viewer.dart';
 import 'mermaid_viewer.dart';
+import 'plugin_screen.dart';
 import 'settings_screen.dart';
 import 'settings_store.dart';
 
@@ -1105,18 +1106,72 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// NUL-byte di konten.
   bool _isTextLike(String name, String ext) {
     const binaryExts = {
-      'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'ico', 'pdf',
-      'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'zip', 'rar', '7z',
-      'tar', 'gz', 'bz2', 'apk', 'exe', 'dll', 'so', 'dylib', 'jar',
-      'class', 'pyc', 'ttf', 'otf', 'woff', 'woff2', 'eot',
-      'mp3', 'wav', 'ogg', 'flac', 'mp4', 'mov', 'avi', 'mkv', 'webm',
-      'db', 'sqlite', 'bin', 'dat', 'iso', 'psd', 'ai',
+      'png',
+      'jpg',
+      'jpeg',
+      'webp',
+      'gif',
+      'bmp',
+      'ico',
+      'pdf',
+      'doc',
+      'docx',
+      'xls',
+      'xlsx',
+      'ppt',
+      'pptx',
+      'zip',
+      'rar',
+      '7z',
+      'tar',
+      'gz',
+      'bz2',
+      'apk',
+      'exe',
+      'dll',
+      'so',
+      'dylib',
+      'jar',
+      'class',
+      'pyc',
+      'ttf',
+      'otf',
+      'woff',
+      'woff2',
+      'eot',
+      'mp3',
+      'wav',
+      'ogg',
+      'flac',
+      'mp4',
+      'mov',
+      'avi',
+      'mkv',
+      'webm',
+      'db',
+      'sqlite',
+      'bin',
+      'dat',
+      'iso',
+      'psd',
+      'ai',
     };
     if (binaryExts.contains(ext)) return false;
     const specialNames = {
-      'dockerfile', 'makefile', 'license', 'readme', 'jenkinsfile',
-      'vagrantfile', 'rakefile', 'gemfile', 'procfile', 'cmakelists',
-      '.gitignore', '.gitattributes', '.env', '.env.local',
+      'dockerfile',
+      'makefile',
+      'license',
+      'readme',
+      'jenkinsfile',
+      'vagrantfile',
+      'rakefile',
+      'gemfile',
+      'procfile',
+      'cmakelists',
+      '.gitignore',
+      '.gitattributes',
+      '.env',
+      '.env.local',
     };
     if (specialNames.contains(name.toLowerCase())) return true;
     // Ekstensi tidak dikenal / tanpa ekstensi -> anggap teks.
@@ -1162,8 +1217,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             _Attachment(
               name: name,
               path: f.path,
-              mime:
-                  isImage ? _mimeFromName(name, 'image/$ext') : _mimeForExt(ext),
+              mime: isImage
+                  ? _mimeFromName(name, 'image/$ext')
+                  : _mimeForExt(ext),
               bytes: bytes,
               isImage: isImage,
             ),
@@ -1176,6 +1232,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     if (added > 0) _setStatus('$added file dari drag & drop ditambahkan');
   }
+
   Future<void> _pickAttachment() async {
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -1233,9 +1290,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         return;
       }
 
-      final files = await FilePicker.pickFiles(
-        type: FileType.any,
-      );
+      final files = await FilePicker.pickFiles(type: FileType.any);
       if (files.isEmpty || !mounted) return;
       for (final f in files) {
         final name = f.name;
@@ -1732,6 +1787,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             tooltip: 'Sambung ulang',
             onPressed: _connecting ? null : _reconnect,
             icon: const Icon(Icons.sync),
+          ),
+          IconButton(
+            tooltip: 'Plugin (katalog)',
+            onPressed: () {
+              Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const PluginScreen()));
+            },
+            icon: const Icon(Icons.widgets_outlined),
           ),
           IconButton(
             tooltip: 'Extension',
