@@ -316,10 +316,7 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
   /// persis perilaku tombol "Desktop site" di Chrome mobile.
   String _prepareHtml(String html) {
     if (!_desktopMode) return html;
-    final re = RegExp(
-      r'<meta[^>]*viewport[^>]*>',
-      caseSensitive: false,
-    );
+    final re = RegExp(r'<meta[^>]*viewport[^>]*>', caseSensitive: false);
     if (re.hasMatch(html)) {
       return html.replaceAllMapped(
         re,
@@ -391,8 +388,7 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(
-                          color:
-                              Theme.of(context).colorScheme.outlineVariant,
+                          color: Theme.of(context).colorScheme.outlineVariant,
                         ),
                       ),
                       clipBehavior: Clip.antiAlias,

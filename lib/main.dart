@@ -17,7 +17,9 @@ import 'chat_store.dart';
 import 'code_highlight.dart';
 import 'content_viewer.dart';
 import 'mermaid_viewer.dart';
+import 'plugin_registry.dart';
 import 'plugin_screen.dart';
+import 'scheduler_screen.dart';
 import 'settings_screen.dart';
 import 'settings_store.dart';
 
@@ -468,13 +470,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final ScrollController _scroll = ScrollController();
 
   String? _sessionId;
-  // Sesi terhubung (deteksi perubahan host/token pasca-edit settings).
-  String? _connectedServer;
-  String? _connectedToken;
-
-  /// Model yang dipakai sesi berjalan (isi dari ACP configOptions waktu sesi
-  /// dibuat/diubah) — tampil di subtitle appbar.
-  String? _sessionModel;
   // Sesi yang sudah ditinggalkan lewat "Sesi baru" - stream-nya diabaikan
   // supaya tidak bocor/menimpa chat yang baru.
   final Set<String> _archivedSessions = {};
@@ -533,7 +528,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _client.onPermissionRequest = _onPermissionRequest;
     _client.onLog = (msg, {isError = false}) =>
         _setStatus(msg, isError: isError);
-    _client.onModelsDiscovered = _onModelsDiscovered;
     _client.onDisconnected = () {
       if (mounted) {
         setState(() {
@@ -781,8 +775,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       await _client.connect(
         AcpClient.buildSocketUrl(_settings.serverUrl, token: _settings.token),
       );
-      _connectedServer = _settings.serverUrl;
-      _connectedToken = _settings.token;
       await _client.initialize();
       final caps = <String>[];
       if (_client.supportsLoadSession) caps.add('resume');
@@ -797,16 +789,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           // Riwayat dari DB lokal: instan, tanpa replay server.
           _sessionId = last;
           _jumpToLatestInstant();
-          // Terapkan model pilihan ke sesi yang di-resume (paired dgn model
-          // tersimpan bila ada). Kalau server belum support, abaikan saja -
-          // prompt pertama akan memakai model default bridge.
-          final sel = _settings.selectedModel;
-          if (sel.isNotEmpty) {
-            try {
-              await _client.setModel(last, sel);
-              _sessionModel = sel;
-            } catch (_) {}
-          }
         } else if (_client.supportsLoadSession) {
           try {
             await _client.loadSession(last, _settings.cwd);
@@ -817,13 +799,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             setState(() => _sessionId = last);
             _jumpToLatestInstant();
             _setStatus('Terhubung ✓ — sesi terakhir dimuat');
-            final sel = _settings.selectedModel;
-            if (sel.isNotEmpty) {
-              try {
-                await _client.setModel(last, sel);
-                _sessionModel = sel;
-              } catch (_) {}
-            }
           } catch (_) {
             // session may no longer exist; start fresh
           }
@@ -839,98 +814,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _reconnect() async {
     await _client.disconnect();
     await _connectAndResume();
-  }
-
-  /// Dipanggil ACP callback saat server Reporting daftar model (session/new
-  /// / config_option_update). Simpan ke settings + kabari chat kalau model
-  /// aktif sesi beda dengan pilihan user (biasanya tidak perlu - server set
-  /// sendiri saat _applyModel dipanggil).
-  void _onModelsDiscovered(AcpSessionContext ctx) {
-    if (ctx.provider.isEmpty && ctx.currentModel.isEmpty) return;
-    final before = _settings.models.length;
-    for (final m in ctx.models) {
-      _settings.upsertModel(ModelConfig.fromBridge(m.value, name: m.name));
-    }
-    _sessionModel = ctx.currentModel;
-    // Simpan model terpilih kalau sesuai (biar tetap konsisten cold-start);
-    // kalau kosong biarkan pilihan user.
-    if (ctx.currentModel.isNotEmpty) {
-      _settings.selectedModel = ctx.currentModel;
-      unawaited(_settings.save());
-    } else if (_settings.models.length != before) {
-      unawaited(_settings.save());
-    }
-  }
-
-  /// Terapkan model ke sesi yang sedang berjalan TANPA restart app/chat.
-  /// Belum ada sesi aktif -> cukup simpan pilihan; server tidak dukung
-  /// set_config_option -> fallback sesi baru dgn model tsb (chat lama aman
-  /// di Riwayat sesi).
-  Future<bool> _applyModel(String model, {bool quiet = false}) async {
-    final sel = model.trim();
-    if (sel.isEmpty) return true;
-    _settings.selectModel(sel);
-    await _settings.save();
-    if (!quiet) _setStatus('Mengganti model ke $sel ...');
-
-    final sid = _sessionId;
-    if (sid == null || sid.isEmpty || _archivedSessions.contains(sid)) {
-      // Belum ada sesi aktif: pilihan disimpan, sesi baru memakai model ini.
-      if (!quiet) _setStatus('Model $sel aktif - dipakai di prompt berikutnya');
-      return true;
-    }
-    try {
-      await _client.setModel(sid, sel);
-      _sessionModel = sel;
-      if (!quiet) _setStatus('Model diganti ke $sel ✓');
-      setState(() {});
-      return true;
-    } on AcpException {
-      // Server lama / tidak dukung set_config_option -> fallback sesi baru.
-      // Model tetap tersimpan; sesi baru dibuat dgn model tsb (chat lama
-      // tetap terlihat di Riwayat sesi).
-      _setStatus('Server tidak support ganti model live — membuat sesi baru dgn model ini ...');
-      try {
-        _archivedSessions.add(sid);
-        _sessionId = null;
-        _sessionId = await _client.newSession(_settings.cwd, model: sel);
-        _settings.lastSessionId = _sessionId!;
-        await _settings.save();
-        _setStatus('Model $sel aktif (sesi baru) ✓');
-        setState(() {});
-        return true;
-      } catch (e2) {
-        _setStatus('Gagal ganti model: $e2', isError: true);
-        return false;
-      }
-    }
-  }
-
-  /// Ambil daftar model dari bridge goose secara live: pakai cache context
-  /// sesi kalau ada; kalau belum ada koneksi, bikin probe session sekali
-  /// pakai (lalu dihapus) supaya daftar model provider aktif kebaca.
-  Future<List<ModelConfig>> _discoverModelsFromBridge() async {
-    if (!_client.isConnected) return const [];
-    final sel = _settings.selectedModel;
-    final ctx = _client.activeContext;
-    if (ctx != null && ctx.models.isNotEmpty) {
-      return ctx.models
-          .map((m) => ModelConfig.fromBridge(m.value, name: m.name))
-          .toList();
-    }
-    // Probe: session baru sekali pakai -> daftar model provider aktif kebaca.
-    final probeId = await _client.newSession(_settings.cwd, model: sel);
-    try {
-      // Hapus probe agar tidak bikin sampah riwayat di VM.
-      await _client.deleteSession(probeId);
-    } catch (_) {}
-    final ctx2 = _client.activeContext;
-    if (ctx2 != null && ctx2.models.isNotEmpty) {
-      return ctx2.models
-          .map((m) => ModelConfig.fromBridge(m.value, name: m.name))
-          .toList();
-    }
-    return const [];
   }
 
   void _newChat() {
@@ -1080,6 +963,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _busy = true;
       _attachments.clear();
     });
+    _scrollToBottom(force: true);
 
     final blocks = <Map<String, dynamic>>[];
     final textParts = <String>[];
@@ -1130,10 +1014,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (!_client.isConnected) {
           throw AcpException('Tidak bisa tersambung ke server');
         }
-        _sessionId ??= await _client.newSession(
-          _settings.cwd,
-          model: _settings.selectedModel,
-        );
+        _sessionId ??= await _client.newSession(_settings.cwd);
         _settings.lastSessionId = _sessionId!;
         await _settings.save();
         await _persistEntries(); // simpan prompt user ke DB lokal
@@ -1146,10 +1027,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             // Sesi lama hilang dari server (mis. server restart):
             // buat sesi BARU, jangan biarkan prompt nyasar ke sesi lain.
             _setStatus('Sesi lama tidak ada - membuat sesi baru...');
-            _sessionId = await _client.newSession(
-              _settings.cwd,
-              model: _settings.selectedModel,
-            );
+            _sessionId = await _client.newSession(_settings.cwd);
             _settings.lastSessionId = _sessionId!;
             await _settings.save();
             await _persistEntries();
@@ -1446,114 +1324,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// Menu prompt cepat: format untuk preview in-app.
-  void _showPromptExamplesMenu() {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 8),
-            Container(
-              margin: const EdgeInsets.only(bottom: 4),
-              width: 32,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                borderRadius: BorderRadius.circular(999),
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.all(14),
-              child: Text(
-                'Pilih kontrak output:',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
-              ),
-            ),
-            _buildPromptExampleItem(
-              ctx: ctx,
-              icon: Icons.slideshow_outlined,
-              title: 'Slide HTML viewer (PPT)',
-              subtitle: 'Output HTML slide standalone — preview WebView',
-              prompt: 'Buat slide HTML (1280×720) untuk topik {isi}. '
-                  'JANGAN jalankan Python, JANGAN buat file .pptx, JANGAN pakai tool eksekusi kode. '
-                  'Balas dengan potongan HTML ini saja untuk tiap slide: '
-                  '<section class="slide" style="width:1280px;height:720px;overflow:hidden;padding:56px;">'
-                  '<h1>Judul</h1><ul><li>poin (maks 5, maks 12 kata/poin)</li></ul></section> '
-                  'Inline CSS saja, satu palet warna konsisten antar slide, tanpa markdown, tanpa <script>.',
-            ),
-            _buildPromptExampleItem(
-              ctx: ctx,
-              icon: Icons.data_object_rounded,
-              title: 'Slide JSON (siap export/edit)',
-              subtitle: 'Terstruktur → dipakai buat editor + export PPTX',
-              prompt: 'Balas HANYA JSON valid tanpa penjelasan/markdown: '
-                  '{"theme":"ocean","slides":['
-                  '{"layout":"cover","title":"","subtitle":""},'
-                  '{"layout":"bullets","title":"","points":[""]},'
-                  '{"layout":"two_column","title":"","left":[""],"right":[""]},'
-                  '{"layout":"big_number","title":"","number":"","caption":""}'
-                  ']} '
-                  'Maks 8 slide, maks 5 poin/slide, tiap poin maks 12 kata.',
-            ),
-            _buildPromptExampleItem(
-              ctx: ctx,
-              icon: Icons.table_chart_outlined,
-              title: 'Tabel / data',
-              subtitle: 'JSON tabel yang bisa dipreview',
-              prompt: 'Balas HANYA JSON: {"title":"","columns":[""],"rows":[[""]]} '
-                  'maks 10 baris. Tanpa python, tanpa chart library, tanpa membuat file.',
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _insertPromptExample(String prompt) {
-    final cur = _input.text.trim();
-    setState(() {
-      _input.text = cur.isEmpty ? prompt : '$cur\n\n$prompt';
-      _input.selection = TextSelection.collapsed(offset: _input.text.length);
-    });
-  }
-
-  Widget _buildPromptExampleItem({
-    required BuildContext ctx,
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required String prompt,
-  }) {
-    return ListTile(
-      leading: Icon(icon),
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-      subtitle: Text(subtitle, style: const TextStyle(fontSize: 13)),
-      trailing: const Icon(Icons.add_rounded, size: 18),
-      onTap: () {
-        Navigator.pop(ctx);
-        _insertPromptExample(prompt);
-        _showSnackBg('Prompt ditambahkan ke kolom tulis — edit/kirim', false);
-      },
-    );
-  }
-
-  void _showSnackBg(String msg, bool error) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: error ? Theme.of(context).colorScheme.error : null,
-        duration: const Duration(seconds: 2),
-      ),
-    );
-  }
-
   String _mimeFromName(String name, String? reported) {
     if (reported != null && reported.startsWith('image/')) return reported;
     final lower = name.toLowerCase();
@@ -1630,6 +1400,73 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   /// Kirim prompt tanpa lewat composer (dipakai fitur manajemen).
+  // --- Scheduler: jalankan perintah VM via chat -------------------------
+
+  Future<void> _runVmCommand(String prompt) async {
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    if (_busy || _connecting) {
+      _setStatus('Tunggu proses berjalan selesai dulu', isError: true);
+      return;
+    }
+    _input.text = prompt;
+    await _send();
+  }
+
+  // --- Fase 2: instal plugin dari katalog via agent (di chat) -----------
+
+  Future<void> _installPluginFromCatalog(
+    PluginMeta meta,
+    Map<String, String> envValues,
+  ) async {
+    // Balik ke halaman chat supaya proses instalasi kelihatan langsung.
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    if (_busy || _connecting) {
+      _setStatus('Tunggu proses berjalan selesai dulu', isError: true);
+      return;
+    }
+    _input.text = _pluginInstallPrompt(meta, envValues);
+    await _send();
+    // Turn selesai: catat plugin terpasang di HP.
+    try {
+      final inst = await PluginStore.loadInstalled();
+      inst.add(meta.id);
+      await PluginStore.saveInstalled(inst);
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  String _pluginInstallPrompt(PluginMeta meta, Map<String, String> env) {
+    final safeId = meta.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '-');
+    final dir = r'C:\Users\Admin\goose-plugins';
+    final cmd = meta.runLabel;
+    final envLines = env.isEmpty
+        ? '(tidak ada API key)'
+        : env.entries.map((e) => '  - ${e.key}=${e.value}').join('\n');
+    return 'TUGAS: instal plugin goose "${meta.name}" di VM ini. '
+        'Kerjakan langkah berurutan tanpa bertanya ulang.\n\n'
+        'INFO PLUGIN:\n'
+        '- ID: ${meta.id}\n'
+        '- Source: ${meta.source.isNotEmpty ? meta.source : '(tidak ada)'}\n'
+        '- Jenis: ${meta.typeLabel}\n'
+        '- Perintah jalan: ${cmd.isEmpty ? '(lihat Source)' : cmd}\n'
+        '- API key/env:\n$envLines\n\n'
+        'LANGKAH:\n'
+        '1. Buat folder $dir\\$safeId\\ kalau belum ada.\n'
+        '2. Simpan metadata ke file $dir\\$safeId\\plugin.yaml '
+        '(id, name, version, author, jenis, perintah jalan, source, tanggal).\n'
+        '3. Siapkan dependency: kalau perintah pakai npx cek "node --version"; '
+        'kalau pakai uvx cek "uv --version" (kalau belum ada: pip install uv); '
+        'kalau Source adalah repo yang perlu di-clone, git clone ke folder tadi.\n'
+        '4. Daftarkan sebagai extension goose: cek dulu "goose mcp add --help" '
+        'untuk syntax yang benar, lalu tambahkan dengan perintah di atas. '
+        'JANGAN mengubah extension lain yang sudah ada.\n'
+        '5. Verifikasi plugin terdaftar (goose mcp list atau cara lain).\n'
+        '6. Perbarui indeks $dir\\installed.json: tambah entry id + timestamp '
+        '(buat file kalau belum ada, pertahankan entry lama).\n'
+        '7. Laporkan ringkas: BERHASIL/GAGAL, kendala, dan cara memakai '
+        'plugin ini di sesi baru.';
+  }
+
   Future<void> _sendAgentCommand(String text) async {
     if (_busy || _connecting) {
       _setStatus('Tunggu proses berjalan selesai dulu');
@@ -1649,10 +1486,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!_client.isConnected) {
         throw AcpException('Tidak bisa tersambung ke server');
       }
-      _sessionId ??= await _client.newSession(
-        _settings.cwd,
-        model: _settings.selectedModel,
-      );
+      _sessionId ??= await _client.newSession(_settings.cwd);
       _settings.lastSessionId = _sessionId!;
       await _settings.save();
       await _persistEntries(); // simpan prompt user ke DB lokal
@@ -1941,25 +1775,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _openSettings() async {
-    final res = await Navigator.push<bool>(
+    final saved = await Navigator.push<bool>(
       context,
-      MaterialPageRoute(
-        builder: (_) => SettingsScreen(
-          settings: _settings,
-          discoverModels: _discoverModelsFromBridge,
-          onApplyModel: (m) => _applyModel(m),
-        ),
-      ),
+      MaterialPageRoute(builder: (_) => SettingsScreen(settings: _settings)),
     );
-    if (res == true) {
-      // Reconnect hanya perlu kalau host/token berubah (bukan model/cwd).
-      if (_settings.serverUrl != _connectedServer ||
-          _settings.token != _connectedToken) {
-        await _reconnect();
-      } else {
-        _setStatus('Pengaturan tersimpan ✓');
-        if (mounted) setState(() {});
-      }
+    if (saved == true) {
+      await _reconnect();
     }
   }
 
@@ -1979,62 +1800,46 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 12,
-        title: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Goose Aye',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
-                  Row(
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: _statusColor(),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          (_client.isConnected
-                              ? 'Terhubung'
-                              : (_connecting ? 'Menyambung' : 'Offline')) +
-                              (_sessionModel?.isNotEmpty == true
-                                  ? ' · $_sessionModel'
-                                  : ''),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
+        title: const Text(
+          'Goose Aye',
+          style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
         ),
         actions: [
           IconButton(
-            tooltip: 'Sambung ulang',
+            tooltip: _client.isConnected
+                ? 'Terhubung - ketuk untuk sambung ulang'
+                : 'Sambung ulang',
             onPressed: _connecting ? null : _reconnect,
-            icon: const Icon(Icons.sync),
+            icon: Badge(
+              isLabelVisible: true,
+              smallSize: 9,
+              backgroundColor: _statusColor(),
+              offset: const Offset(3, -3),
+              child: const Icon(Icons.sync),
+            ),
           ),
           IconButton(
             tooltip: 'Plugin (katalog)',
             onPressed: () {
-              Navigator.of(
-                context,
-              ).push(MaterialPageRoute(builder: (_) => const PluginScreen()));
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      PluginScreen(onInstall: _installPluginFromCatalog),
+                ),
+              );
             },
             icon: const Icon(Icons.widgets_outlined),
+          ),
+          IconButton(
+            tooltip: 'Scheduler (job terjadwal)',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => SchedulerScreen(onCommand: _runVmCommand),
+                ),
+              );
+            },
+            icon: const Icon(Icons.schedule_outlined),
           ),
           IconButton(
             tooltip: 'Extension',
@@ -2313,7 +2118,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Removed large icon to keep UI clean - only text will show
+            Container(
+              width: 72,
+              height: 72,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primaryContainer.withOpacity(0.5),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: const Center(
+                child: Text('🦆', style: TextStyle(fontSize: 36)),
+              ),
+            ),
             const SizedBox(height: 16),
             Text(
               _sessionId == null ? 'Mulai chat dengan Goose' : 'Memuat sesi...',
@@ -2366,15 +2181,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  IconButton(
-                    tooltip: 'Contoh prompt: PPT/Preview',
-                    onPressed: _busy || _connecting ? null : _showPromptExamplesMenu,
-                    icon: Icon(
-                      Icons.description_outlined,
-                      color: theme.colorScheme.secondary,
-                    ),
-                    visualDensity: VisualDensity.compact,
-                  ),
                   IconButton(
                     tooltip: 'Lampirkan file / foto',
                     onPressed: _busy || _connecting ? null : _pickAttachment,

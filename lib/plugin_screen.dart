@@ -11,7 +11,12 @@ import 'plugin_registry.dart';
 /// - Tambah plugin custom dari link GitHub + perintah instalasi.
 /// - Metadata lengkap per plugin. Instalasi ke VM menyusul di Fase 2.
 class PluginScreen extends StatefulWidget {
-  const PluginScreen({super.key});
+  const PluginScreen({super.key, this.onInstall});
+
+  /// Dipanggil saat user menekan "Instal ke VM". Implementasi ada di
+  /// main.dart: kirim prompt terstruktur ke goose agent lewat chat.
+  final Future<void> Function(PluginMeta meta, Map<String, String> envValues)?
+  onInstall;
 
   @override
   State<PluginScreen> createState() => _PluginScreenState();
@@ -268,6 +273,71 @@ class _PluginScreenState extends State<PluginScreen> {
     }
   }
 
+  /// Minta nilai API key (kalau plugin membutuhkan). null = user batal.
+  Future<Map<String, String>?> _askEnvValues(PluginMeta p) async {
+    if (p.env.isEmpty) return {};
+    final controllers = {
+      for (final k in p.env.keys) k: TextEditingController(),
+    };
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('API key untuk ${p.name}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final k in p.env.keys)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: TextField(
+                    controller: controllers[k],
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      labelText: k,
+                      helperText: 'Kosongkan jika tidak punya',
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Lanjut instal'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return null;
+    return {
+      for (final e in controllers.entries)
+        if (e.value.text.trim().isNotEmpty) e.key: e.value.text.trim(),
+    };
+  }
+
+  Future<void> _startInstall(PluginMeta p) async {
+    final fn = widget.onInstall;
+    if (fn == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Buka menu plugin dari halaman chat untuk instal'),
+        ),
+      );
+      return;
+    }
+    final env = await _askEnvValues(p);
+    if (env == null || !mounted) return; // batal
+    Navigator.of(context).pop(); // tutup sheet detail
+    await fn(p, env);
+  }
+
   Future<void> _deleteCustom(PluginMeta p) async {
     setState(() => _custom = _custom.where((x) => x.id != p.id).toList());
     await PluginStore.saveCustom(_custom);
@@ -352,16 +422,34 @@ class _PluginScreenState extends State<PluginScreen> {
                   onPressed: () => openSmartLink(context, p.source),
                 ),
               const SizedBox(height: 8),
-              // Fase 2: instalasi ke VM via agent (goose mengeksekusi + approval).
-              FilledButton.icon(
-                icon: const Icon(Icons.download_rounded, size: 18),
-                label: Text(
-                  _installed.contains(p.id)
-                      ? 'Sudah terpasang di VM'
-                      : 'Instal ke VM (Fase 2)',
+              // Fase 2: instalasi ke VM via agent (goose mengeksekusi,
+              // user approve permission di chat).
+              if (p.type == PluginType.builtin)
+                FilledButton.tonalIcon(
+                  icon: const Icon(Icons.verified_outlined, size: 18),
+                  label: const Text('Bawaan goose - sudah aktif'),
+                  onPressed: null,
+                )
+              else
+                FilledButton.icon(
+                  icon: const Icon(Icons.download_rounded, size: 18),
+                  label: Text(
+                    _installed.contains(p.id)
+                        ? 'Instal ulang ke VM'
+                        : 'Instal ke VM via goose',
+                  ),
+                  onPressed: () => _startInstall(p),
                 ),
-                onPressed: null,
-              ),
+              if (_installed.contains(p.id) && p.type != PluginType.builtin)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Status tercatat di HP. Cek ulang: goose mcp list di VM.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
               if (p.custom) ...[
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
