@@ -1,6 +1,8 @@
 # Flutter-related
 **/Flutter/ephemeral/
 **/Pods/
+# File generated — di-regenerate otomatis oleh `flutter pub get` di tiap OS
+Flutter/GeneratedPluginRegistrant.swift
 
 # Xcode-related
 **/dgph

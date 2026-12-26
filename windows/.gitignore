@@ -1,5 +1,10 @@
 flutter/ephemeral/
 
+# File generated — di-regenerate otomatis oleh `flutter pub get` di tiap OS
+flutter/generated_plugin_registrant.cc
+flutter/generated_plugin_registrant.h
+flutter/generated_plugins.cmake
+
 # Visual Studio user-specific files.
 *.suo
 *.user
