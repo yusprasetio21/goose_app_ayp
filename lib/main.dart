@@ -1485,6 +1485,50 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     await _send();
   }
 
+  /// Kirim prompt via agent TANPA pindah halaman (dipakai Scheduler untuk
+  /// memuat daftar job) - hasil: teks assistant terakhir dari turn ini.
+  Future<String?> _runVmCommandWithResult(String prompt) async {
+    if (_busy || _connecting) return null;
+    setState(() {
+      _entries.add(_UserMsg(prompt));
+      _busy = true;
+    });
+    _scrollToBottom(force: true);
+    String? result;
+    try {
+      if (!_client.isConnected) {
+        _setStatus('Menyambung...');
+        await _reconnect();
+      }
+      if (!_client.isConnected) {
+        throw AcpException('Tidak bisa tersambung ke server');
+      }
+      _sessionId ??= await _client.newSession(
+        _settings.cwd,
+        model: _chosenModel,
+      );
+      _settings.lastSessionId = _sessionId!;
+      await _settings.save();
+      await _persistEntries();
+      await _client.prompt(_sessionId!, [
+        {'type': 'text', 'text': prompt},
+      ]);
+      await _persistEntries();
+      _setStatus('Turn selesai');
+      for (final e in _entries.reversed) {
+        if (e is _AssistantMsg && e.text.trim().isNotEmpty) {
+          result = e.text;
+          break;
+        }
+      }
+    } catch (_) {
+      result = null;
+    }
+    if (mounted) setState(() => _busy = false);
+    _scrollToBottom(force: true);
+    return result;
+  }
+
   // --- Fase 2: instal plugin dari katalog via agent (di chat) -----------
 
   Future<void> _newPresentation() async {
@@ -2086,10 +2130,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           IconButton(
             tooltip: 'Scheduler (job terjadwal)',
             onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => SchedulerScreen(onCommand: _runVmCommand),
-                ),
+              showQuickScheduleSheet(
+                context,
+                suggestedName: _sessionId == null
+                    ? null
+                    : 'chat-${_sessionId!.hashCode.abs() % 10000}',
+                onCommand: _runVmCommand,
+                onOpenManager: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => SchedulerScreen(
+                        onCommand: _runVmCommand,
+                        onCommandWithResult: _runVmCommandWithResult,
+                      ),
+                    ),
+                  );
+                },
               );
             },
             icon: const Icon(Icons.schedule_outlined),
