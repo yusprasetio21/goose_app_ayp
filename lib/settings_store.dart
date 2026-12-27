@@ -27,27 +27,26 @@ class ModelConfig {
     String id, {
     String? name,
     String description = '',
-  }) =>
-      ModelConfig(
-        id: id,
-        name: (name == null || name.trim().isEmpty) ? id : name.trim(),
-        description: description,
-        fromBridge: true,
-      );
+  }) => ModelConfig(
+    id: id,
+    name: (name == null || name.trim().isEmpty) ? id : name.trim(),
+    description: description,
+    fromBridge: true,
+  );
 
   factory ModelConfig.fromJson(Map<String, dynamic> json) => ModelConfig(
-        id: json['id'] ?? '',
-        name: json['name'] ?? '',
-        description: json['description'] ?? '',
-        fromBridge: json['fromBridge'] == true,
-      );
+    id: json['id'] ?? '',
+    name: json['name'] ?? '',
+    description: json['description'] ?? '',
+    fromBridge: json['fromBridge'] == true,
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'description': description,
-        'fromBridge': fromBridge,
-      };
+    'id': id,
+    'name': name,
+    'description': description,
+    'fromBridge': fromBridge,
+  };
 }
 
 /// App settings persisted on the phone.
@@ -126,11 +125,7 @@ class Settings {
   }
 
   /// Simpan perubahan quick (dipanggil dari SettingsScreen).
-  Future<void> update({
-    String? serverUrl,
-    String? token,
-    String? cwd,
-  }) async {
+  Future<void> update({String? serverUrl, String? token, String? cwd}) async {
     if (serverUrl != null) this.serverUrl = serverUrl;
     if (token != null) this.token = token;
     if (cwd != null) this.cwd = cwd;
@@ -150,8 +145,9 @@ class Settings {
       models[existing] = ModelConfig(
         id: m.id,
         name: m.name.trim().isEmpty ? old.name : m.name.trim(),
-        description:
-            m.description.trim().isEmpty ? old.description : m.description,
+        description: m.description.trim().isEmpty
+            ? old.description
+            : m.description,
         fromBridge: old.fromBridge || m.fromBridge,
       );
       return true;

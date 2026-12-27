@@ -1014,7 +1014,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (!_client.isConnected) {
           throw AcpException('Tidak bisa tersambung ke server');
         }
-        _sessionId ??= await _client.newSession(_settings.cwd, model: _settings.selectedModel);
+        _sessionId ??= await _client.newSession(
+          _settings.cwd,
+          model: _settings.selectedModel,
+        );
         _settings.lastSessionId = _sessionId!;
         await _settings.save();
         await _persistEntries(); // simpan prompt user ke DB lokal
@@ -1027,7 +1030,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             // Sesi lama hilang dari server (mis. server restart):
             // buat sesi BARU, jangan biarkan prompt nyasar ke sesi lain.
             _setStatus('Sesi lama tidak ada - membuat sesi baru...');
-            _sessionId = await _client.newSession(_settings.cwd, model: _settings.selectedModel);
+            _sessionId = await _client.newSession(
+              _settings.cwd,
+              model: _settings.selectedModel,
+            );
             _settings.lastSessionId = _sessionId!;
             await _settings.save();
             await _persistEntries();

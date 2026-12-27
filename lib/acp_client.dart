@@ -104,7 +104,12 @@ class AcpModelOption {
 
 /// All model-relevant info extracted from ACP `session/new`.
 class AcpSessionContext {
-  AcpSessionContext({required this.sessionId, this.provider = '', this.currentModel = '', this.models = const []});
+  AcpSessionContext({
+    required this.sessionId,
+    this.provider = '',
+    this.currentModel = '',
+    this.models = const [],
+  });
 
   final String sessionId;
 
@@ -410,10 +415,7 @@ class AcpClient {
             final v = (o['value'] ?? '').toString();
             if (v.isEmpty) continue;
             values.add(
-              AcpModelOption(
-                value: v,
-                name: (o['name'] ?? v).toString(),
-              ),
+              AcpModelOption(value: v, name: (o['name'] ?? v).toString()),
             );
           }
         }
@@ -490,7 +492,9 @@ class AcpClient {
   AcpSessionContext? getSessionContext([String? sessionId]) {
     final ctx = activeContext;
     if (ctx == null) return null;
-    if (sessionId == null || ctx.sessionId.isEmpty || ctx.sessionId == sessionId) {
+    if (sessionId == null ||
+        ctx.sessionId.isEmpty ||
+        ctx.sessionId == sessionId) {
       return ctx;
     }
     return null;

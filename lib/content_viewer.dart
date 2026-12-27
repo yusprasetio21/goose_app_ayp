@@ -74,7 +74,7 @@ String labelForUrl(String url) {
 IconData iconForUrl(String url) {
   final uri = Uri.tryParse(url);
   final isGitHub = uri != null && uri.host.contains('github.com');
-  
+
   switch (classifyUrl(url)) {
     case LinkKind.pdf:
       return Icons.picture_as_pdf_outlined;
@@ -172,7 +172,8 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
   String get _userAgent {
     if (_desktopMode) return _desktopUa;
     // For mobile, add platform-specific suffix for webview apps
-    final ua = 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
+    final ua =
+        'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
     return ua;
   }
 
@@ -282,19 +283,19 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
   /// Force GitHub raw content rendering for better preview
   String _improveGitHubUrl(String url) {
     if (!_isGitHubUrl(url)) return url;
-    
+
     // If it's a blob URL, convert to raw.githubusercontent.com
     if (url.contains('/blob/')) {
       return url.replaceAll('/blob/', '/raw/');
     }
-    
+
     // If it's just repo URL without file path, try README.md
     final parts = url.split('/').where((s) => s.isNotEmpty).toList();
     if (parts.length >= 4) {
       // Format: github.com/user/repo
-      return '$url.githubusercontent.com/${parts[parts.length-1]}/raw/HEAD/README.md';
+      return '$url.githubusercontent.com/${parts[parts.length - 1]}/raw/HEAD/README.md';
     }
-    
+
     return url;
   }
 
@@ -302,7 +303,7 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
   Widget build(BuildContext context) {
     final kind = classifyUrl(widget.url);
     final isGitHub = _isGitHubUrl(widget.url);
-    
+
     final title = isGitHub
         ? 'GitHub Preview'
         : switch (kind) {
@@ -389,7 +390,7 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
               minHeight: 2,
               backgroundColor: Theme.of(context).colorScheme.surface,
             ),
-          
+
           // URL bar/disclosure
           Material(
             color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -404,7 +405,10 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
                         padding: const EdgeInsets.all(16),
                         child: SelectableText(
                           widget.url,
-                          style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontFamily: 'monospace',
+                          ),
                         ),
                       ),
                     ),
@@ -412,7 +416,10 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
                 );
               },
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
                 child: Row(
                   children: [
                     Icon(iconForUrl(widget.url), size: 14),
@@ -428,7 +435,10 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
                     const SizedBox(width: 8),
                     if (isGitHub)
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.orange.withOpacity(0.2),
                           borderRadius: BorderRadius.circular(4),
@@ -464,7 +474,7 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
               ),
             ),
           ),
-          
+
           Expanded(child: WebViewWidget(controller: _controller)),
         ],
       ),

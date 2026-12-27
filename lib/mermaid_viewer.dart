@@ -1,3 +1,6 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:markdown_widget/markdown_widget.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -170,6 +173,52 @@ class _SpecialBlock {
   final _BlockKind kind;
 }
 
+/// WebView (webview_flutter) hanya tersedia di Android/iOS. Di desktop
+/// tampilkan fallback supaya tidak crash saat mermaid/HTML dirender.
+bool _webViewSupported() {
+  if (kIsWeb) return false;
+  return Platform.isAndroid || Platform.isIOS;
+}
+
+Widget _webviewFallback(BuildContext context, String kind, String code) {
+  final theme = Theme.of(context);
+  return Card(
+    margin: const EdgeInsets.symmetric(vertical: 4),
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.desktop_windows,
+                size: 18,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Preview $kind hanya tersedia di aplikasi mobile. '
+                  'Isi bloknya ditampilkan di bawah.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          VscCodeBlock(
+            code: code,
+            language: kind == 'HTML' ? 'html' : 'mermaid',
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class _HtmlPreviewCard extends StatelessWidget {
   const _HtmlPreviewCard({required this.code, this.isStreaming = false});
   final String code;
@@ -177,6 +226,7 @@ class _HtmlPreviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!_webViewSupported()) return _webviewFallback(context, 'HTML', code);
     final theme = Theme.of(context);
     final canOpen = code.trim().isNotEmpty && !isStreaming;
     return InkWell(
@@ -410,6 +460,9 @@ class _DiagramCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!_webViewSupported()) {
+      return _webviewFallback(context, 'Diagram Mermaid', code);
+    }
     final theme = Theme.of(context);
     final canOpen = code.trim().isNotEmpty && !isStreaming;
     return InkWell(

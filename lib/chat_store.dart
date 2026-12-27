@@ -1,5 +1,9 @@
+import 'dart:io' show Platform;
+
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// Penyimpanan riwayat chat lokal (SQLite) per sesi.
 ///
@@ -12,9 +16,24 @@ import 'package:sqflite/sqflite.dart';
 class ChatStore {
   static Database? _db;
 
+  static bool _ffiReady = false;
+
   static Future<Database> _open() async {
     if (_db != null) return _db!;
-    final dir = await getDatabasesPath();
+    // Desktop (Windows/macOS/Linux): implementasi ffi + folder App Support;
+    // Android/iOS: sqflite bawaan. Riwayat lokal jalan di semua platform.
+    late final String dir;
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      if (!_ffiReady) {
+        sqfliteFfiInit();
+        _ffiReady = true;
+      }
+      databaseFactory = databaseFactoryFfi;
+      final sup = await getApplicationSupportDirectory();
+      dir = sup.path;
+    } else {
+      dir = await getDatabasesPath();
+    }
     final db = await openDatabase(
       p.join(dir, 'goose_aye_chat.db'),
       version: 1,

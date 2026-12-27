@@ -82,10 +82,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   List<ModelConfig> get _allModels {
     final merged = <ModelConfig>[];
     final seen = <String>{};
-    final sources = [
-      ...?_discovered,
-      ...widget.settings.models,
-    ];
+    final sources = [...?_discovered, ...widget.settings.models];
     for (final m in sources) {
       if (m.id.isEmpty || seen.contains(m.id)) continue;
       seen.add(m.id);
@@ -332,10 +329,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
               if (model.description.isNotEmpty)
-                Text(
-                  model.description,
-                  style: theme.textTheme.bodySmall,
-                ),
+                Text(model.description, style: theme.textTheme.bodySmall),
             ],
           ),
         ),
@@ -428,7 +422,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 }
                 setState(() {
                   widget.settings.upsertModel(
-                    ModelConfig(id: name, name: name, description: descController.text.trim()),
+                    ModelConfig(
+                      id: name,
+                      name: name,
+                      description: descController.text.trim(),
+                    ),
                   );
                   _selectedModel = name;
                 });
