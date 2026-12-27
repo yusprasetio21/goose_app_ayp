@@ -1489,16 +1489,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   // --- Extension picker (top-bar) -------------------------------------------
 
-  Future<void> _openExtensions() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (ctx) =>
-          _ExtensionSheet(enabled: _extEnabled, onToggle: _toggleExtension),
-    );
-  }
-
   /// Toggle dikirim sebagai prompt ke agent — eksekusinya lewat extension
   /// bawaan "Extension Manager" (default aktif), sehingga berlaku untuk
   /// sesi berjalan tanpa restart. Jejaknya transparan di chat.
@@ -2344,6 +2334,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   builder: (_) => PluginScreen(
                     onInstall: _installPluginFromCatalog,
                     onInstallPreset: _installPreset,
+                    extensionTab: _ExtensionSheet(
+                      enabled: _extEnabled,
+                      onToggle: _toggleExtension,
+                    ),
                   ),
                 ),
               );
@@ -2382,7 +2376,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             tooltip: 'Lainnya',
             icon: const Icon(Icons.more_vert),
             onSelected: (v) {
-              if (v == 'ext') _openExtensions();
               if (v == 'hist') _openSessions();
               if (v == 'set') _openSettings();
               if (v == 'ppt') _newPresentation();
@@ -2395,16 +2388,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     Icon(Icons.slideshow_outlined, size: 20),
                     SizedBox(width: 12),
                     Text('Buat Presentasi'),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'ext',
-                child: Row(
-                  children: [
-                    Icon(Icons.extension_rounded, size: 20),
-                    SizedBox(width: 12),
-                    Text('Extension'),
                   ],
                 ),
               ),

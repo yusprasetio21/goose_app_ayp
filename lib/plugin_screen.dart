@@ -11,7 +11,12 @@ import 'plugin_registry.dart';
 /// - Tambah plugin custom dari link GitHub + perintah instalasi.
 /// - Metadata lengkap per plugin. Instalasi ke VM menyusul di Fase 2.
 class PluginScreen extends StatefulWidget {
-  const PluginScreen({super.key, this.onInstall, this.onInstallPreset});
+  const PluginScreen({
+    super.key,
+    this.onInstall,
+    this.onInstallPreset,
+    this.extensionTab,
+  });
 
   /// Dipanggil saat user menekan "Instal ke VM". Implementasi ada di
   /// main.dart: kirim prompt terstruktur ke goose agent lewat chat.
@@ -20,6 +25,9 @@ class PluginScreen extends StatefulWidget {
 
   /// Fase 3: pasang beberapa plugin preset proyek sekaligus via agent.
   final Future<void> Function(List<PluginMeta> metas)? onInstallPreset;
+
+  /// Tab Extension: konten manajemen extension goose (widget dari main).
+  final Widget? extensionTab;
 
   @override
   State<PluginScreen> createState() => _PluginScreenState();
@@ -105,6 +113,7 @@ class _PluginScreenState extends State<PluginScreen> {
     final list = <PluginMeta>[...kOfficialRegistry, ..._custom];
     final q = _query.trim().toLowerCase();
     Iterable<PluginMeta> out = list;
+    if (_filter == 'Extension') return const <PluginMeta>[];
     if (_filter == 'Preset') return const <PluginMeta>[];
     if (_filter == 'Terpasang') {
       out = out.where((p) => _installed.contains(p.id));
@@ -916,6 +925,7 @@ class _PluginScreenState extends State<PluginScreen> {
               children: [
                 for (final f in const [
                   'Semua',
+                  'Extension',
                   'Terpasang',
                   'Official',
                   'Komunitas',
@@ -940,7 +950,18 @@ class _PluginScreenState extends State<PluginScreen> {
                     children: [
                       if (showGh) _buildGithubSection(theme),
                       if (_filter == 'Preset') _buildPresetSection(theme),
-                      if (items.isEmpty && !showGh && _filter != 'Preset')
+                      if (_filter == 'Extension')
+                        widget.extensionTab ??
+                            const Padding(
+                              padding: EdgeInsets.all(24),
+                              child: Text(
+                                'Manajemen extension tersedia dari halaman chat.',
+                              ),
+                            ),
+                      if (items.isEmpty &&
+                          !showGh &&
+                          _filter != 'Preset' &&
+                          _filter != 'Extension')
                         Padding(
                           padding: const EdgeInsets.all(24),
                           child: Text(
