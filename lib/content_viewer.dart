@@ -8,6 +8,8 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+import 'github_repo_page.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 enum LinkKind { web, pdf, office, image, unknown }
@@ -102,6 +104,15 @@ Future<void> openSmartLink(BuildContext context, String url) async {
   }
 
   final kind = classifyUrl(trimmed);
+  // Repo GitHub: buka viewer NATIVE (besar & nyaman dibaca), bukan webview
+  // yang tampilannya kecil-kecil.
+  if (GithubRepoPage.parse(trimmed) != null) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => GithubRepoPage(repoUrl: trimmed)),
+    );
+    return;
+  }
   // For web/pdf/office/image, open in-app viewer for a Goose-like smooth feel.
   if (kind == LinkKind.web ||
       kind == LinkKind.pdf ||
@@ -325,18 +336,6 @@ class _ContentViewerPageState extends State<ContentViewerPage> {
           ],
         ),
         actions: [
-          // GitHub specific action: view code structure
-          if (isGitHub)
-            IconButton(
-              tooltip: 'Lihat struktur kode (API)',
-              icon: const Icon(Icons.account_tree_rounded),
-              onPressed: () async {
-                // Could fetch repository info here
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Fitur soon™: Explore repos')),
-                );
-              },
-            ),
           IconButton(
             tooltip: _desktopMode ? 'Mode mobile' : 'Mode desktop',
             icon: Icon(

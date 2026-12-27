@@ -67,4 +67,88 @@ class GithubPlugins {
         .map((e) => GhRepo.fromJson((e as Map).cast<String, dynamic>()))
         .toList();
   }
+
+  /// Info detail repo (untuk viewer native).
+  static Future<GhRepoInfo> fetchRepoInfo(String owner, String repo) async {
+    final uri = Uri.parse('https://api.github.com/repos/$owner/$repo');
+    final req = await _http.getUrl(uri);
+    req.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
+    final res = await req.close();
+    final body = await res.transform(utf8.decoder).join();
+    if (res.statusCode != 200) {
+      throw HttpException('GitHub API ${res.statusCode}');
+    }
+    final j = jsonDecode(body) as Map<String, dynamic>;
+    return GhRepoInfo.fromJson(j);
+  }
+
+  /// README raw (markdown). Return '' kalau repo tidak punya README.
+  static Future<String> fetchReadme(String owner, String repo) async {
+    final uri = Uri.parse('https://api.github.com/repos/$owner/$repo/readme');
+    final req = await _http.getUrl(uri);
+    req.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github.raw');
+    final res = await req.close();
+    final body = await res.transform(utf8.decoder).join();
+    if (res.statusCode == 404) return '';
+    if (res.statusCode != 200) {
+      throw HttpException('GitHub API ${res.statusCode}');
+    }
+    return body;
+  }
+}
+
+/// Info lengkap satu repo (untuk viewer native yang enak dibaca).
+class GhRepoInfo {
+  const GhRepoInfo({
+    required this.fullName,
+    required this.htmlUrl,
+    required this.description,
+    required this.stars,
+    required this.forks,
+    required this.language,
+    required this.updatedAt,
+    this.license = '',
+  });
+
+  final String fullName;
+  final String htmlUrl;
+  final String description;
+  final int stars;
+  final int forks;
+  final String language;
+  final String updatedAt;
+  final String license;
+
+  String get starsLabel => stars >= 1000
+      ? '${(stars / 1000).toStringAsFixed(stars >= 10000 ? 0 : 1)}rb'
+      : '$stars';
+
+  String get updatedLabel {
+    if (updatedAt.isEmpty) return '';
+    try {
+      final d = DateTime.parse(updatedAt);
+      final diff = DateTime.now().difference(d);
+      if (diff.inDays < 1) return 'update hari ini';
+      if (diff.inDays < 30) return 'update ${diff.inDays} hari lalu';
+      if (diff.inDays < 365) {
+        return 'update ${(diff.inDays / 30).floor()} bulan lalu';
+      }
+      return 'update ${(diff.inDays / 365).floor()} tahun lalu';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static GhRepoInfo fromJson(Map<String, dynamic> j) => GhRepoInfo(
+    fullName: (j['full_name'] ?? '').toString(),
+    htmlUrl: (j['html_url'] ?? '').toString(),
+    description: (j['description'] ?? '').toString(),
+    stars: (j['stargazers_count'] as num?)?.toInt() ?? 0,
+    forks: (j['forks_count'] as num?)?.toInt() ?? 0,
+    language: (j['language'] ?? '').toString(),
+    updatedAt: (j['pushed_at'] ?? '').toString(),
+    license: j['license'] is Map
+        ? (j['license']['spdx_id'] ?? '').toString()
+        : '',
+  );
 }
