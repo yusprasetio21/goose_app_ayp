@@ -17,6 +17,7 @@ import 'chat_store.dart';
 import 'code_highlight.dart';
 import 'content_viewer.dart';
 import 'mermaid_viewer.dart';
+import 'ppt_deck.dart';
 import 'plugin_registry.dart';
 import 'plugin_screen.dart';
 import 'scheduler_screen.dart';
@@ -1486,6 +1487,58 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   // --- Fase 2: instal plugin dari katalog via agent (di chat) -----------
 
+  Future<void> _newPresentation() async {
+    final topic = await showDialog<String>(
+      context: context,
+      builder: (ctx) {
+        final ctrl = TextEditingController();
+        return AlertDialog(
+          title: const Text('Buat Presentasi'),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            minLines: 1,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              hintText: 'Topik presentasi, mis: Rencana Bisnis 2026',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+              child: const Text('Buat'),
+            ),
+          ],
+        );
+      },
+    );
+    if (topic == null || topic.isEmpty || !mounted) return;
+    Navigator.popUntil(context, (r) => r.isFirst);
+    if (_busy || _connecting) {
+      _setStatus('Tunggu dulu, masih ada proses berjalan...');
+      return;
+    }
+    _input.text = _presentationPrompt(topic);
+    await _send();
+  }
+
+  String _presentationPrompt(String topic) {
+    return 'Buat presentasi "$topic". WAJIB pakai fitur slide Goose Aye: '
+        'balas HANYA satu blok kode ```html yang diawali komentar '
+        '<!-- goose-aye:deck title="Judul" --> lalu 8-12 slide, masing-masing '
+        '<section class="slide"> berisi <h1> judul singkat (maks 8 kata) dan '
+        '<ul><li> poin (4-6 poin, tiap poin maks 12 kata). Boleh tambah '
+        'data-bg="#0B1220" data-accent="#38BDF8" untuk warna slide. '
+        'JANGAN jalankan Python/script di VM, JANGAN buat file .pptx, JANGAN '
+        'pakai library eksternal - dek dirender langsung oleh aplikasi Goose '
+        'Aye dan bisa di-export ke PPT/Google Slides dari aplikasi.';
+  }
+
   Future<void> _installPluginFromCatalog(
     PluginMeta meta,
     Map<String, String> envValues,
@@ -1976,8 +2029,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               if (v == 'ext') _openExtensions();
               if (v == 'hist') _openSessions();
               if (v == 'set') _openSettings();
+              if (v == 'ppt') _newPresentation();
             },
             itemBuilder: (ctx) => const [
+              PopupMenuItem(
+                value: 'ppt',
+                child: Row(
+                  children: [
+                    Icon(Icons.slideshow_outlined, size: 20),
+                    SizedBox(width: 12),
+                    Text('Buat Presentasi'),
+                  ],
+                ),
+              ),
               PopupMenuItem(
                 value: 'ext',
                 child: Row(

@@ -7,6 +7,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'code_highlight.dart';
 import 'content_viewer.dart';
+import 'ppt_deck.dart';
 
 /// Merender teks assistant sebagai markdown (bold, list, code block, dll).
 /// Blok ```mermaid otomatis jadi kartu "Grafik Alur" yang bisa diketuk
@@ -63,6 +64,8 @@ class MarkdownWithDiagrams extends StatelessWidget {
         spans.add(const SizedBox(height: 8));
         if (m.kind == _BlockKind.mermaid) {
           spans.add(_DiagramCard(code: code));
+        } else if (PptDeckParser.looksLikeDeck(code)) {
+          spans.add(PptDeckCard(code: code));
         } else {
           spans.add(_HtmlPreviewCard(code: code));
         }
@@ -90,6 +93,8 @@ class MarkdownWithDiagrams extends StatelessWidget {
         spans.add(const SizedBox(height: 8));
         if (isMermaid) {
           spans.add(_DiagramCard(code: partial, isStreaming: true));
+        } else if (PptDeckParser.looksLikeDeck(partial)) {
+          spans.add(PptDeckCard(code: partial, isStreaming: true));
         } else {
           spans.add(_HtmlPreviewCard(code: partial, isStreaming: true));
         }
@@ -154,8 +159,14 @@ class MarkdownWithDiagrams extends StatelessWidget {
             fontSize: 13,
             height: 1.5,
           ),
-          wrapper: (child, code, language) =>
-              VscCodeBlock(code: code, language: language),
+          wrapper: (child, code, language) {
+            final lang = (language ?? '').toLowerCase();
+            const deckLangs = {'ppt', 'pptx', 'slides', 'deck', 'html-slides'};
+            if (deckLangs.contains(lang)) {
+              return PptDeckCard(code: code);
+            }
+            return VscCodeBlock(code: code, language: language);
+          },
         ),
       ],
     );
