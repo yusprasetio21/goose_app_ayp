@@ -1442,6 +1442,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   String _pluginInstallPrompt(PluginMeta meta, Map<String, String> env) {
+    if (meta.type == PluginType.promptPack) return _skillInstallPrompt(meta);
     final safeId = meta.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '-');
     final dir = r'C:\Users\Admin\goose-plugins';
     final cmd = meta.runLabel;
@@ -1471,6 +1472,32 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         '(buat file kalau belum ada, pertahankan entry lama).\n'
         '7. Laporkan ringkas: BERHASIL/GAGAL, kendala, dan cara memakai '
         'plugin ini di sesi baru.';
+  }
+
+  /// Instal paket skill (ekosistem Claude) - goose clone + buat ringkasan.
+  String _skillInstallPrompt(PluginMeta meta) {
+    final safeId = meta.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '-');
+    final dir = r'C:\Users\Admin\goose-plugins\skills';
+    return 'TUGAS: pasang paket skill/instruksi agar bisa dipakai goose di '
+        'VM ini. Kerjakan berurutan tanpa bertanya ulang.\n\n'
+        'INFO:\n'
+        '- ID: ${meta.id}\n'
+        '- Nama: ${meta.name}\n'
+        '- Source: ${meta.source}\n'
+        '- Deskripsi: ${meta.description}\n\n'
+        'LANGKAH:\n'
+        '1. git clone ${meta.source} ke folder $dir\\$safeId\\ '
+        '(kalau folder sudah ada: git pull).\n'
+        '2. Jelajahi repo: temukan SKILL.md / README.md / file instruksi '
+        'utamanya.\n'
+        '3. Buat file $dir\\$safeId\\plugin.yaml berisi metadata: id, name, '
+        'source, jenis: skill, tanggal, ringkasan 1 kalimat.\n'
+        '4. Buat file $dir\\$safeId\\SUMMARY.md: ringkasan ATURAN UTAMA '
+        'skill itu (maksimal 15 baris, poin-poin, bahasa Indonesia).\n'
+        '5. Perbarui indeks C:\Users\Admin\goose-plugins\\installed.json: '
+        'tambah entry id + timestamp + jenis: skill (pertahankan entry lama).\n'
+        '6. Laporkan ringkas: nama skill, fungsinya, dan KAPAN goose '
+        'sebaiknya mengikuti skill ini di sesi berikutnya.';
   }
 
   Future<void> _sendAgentCommand(String text) async {

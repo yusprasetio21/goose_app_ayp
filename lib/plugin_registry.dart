@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Tipe plugin goose.
-enum PluginType { builtin, mcpStdio, mcpHttp }
+enum PluginType { builtin, mcpStdio, mcpHttp, promptPack }
 
 /// Metadata satu plugin/extension goose.
 class PluginMeta {
@@ -43,6 +43,7 @@ class PluginMeta {
     PluginType.builtin => 'Bawaan goose',
     PluginType.mcpStdio => 'MCP (proses lokal)',
     PluginType.mcpHttp => 'MCP (HTTP remote)',
+    PluginType.promptPack => 'Skill / paket instruksi',
   };
 
   String get runLabel => switch (type) {
@@ -52,6 +53,7 @@ class PluginMeta {
     ].where((s) => s.isNotEmpty).join(' '),
     PluginType.mcpHttp => url,
     PluginType.builtin => command,
+    PluginType.promptPack => source,
   };
 
   Map<String, dynamic> toJson() => {
@@ -287,6 +289,185 @@ const List<PluginMeta> kOfficialRegistry = [
         'https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking',
     official: false,
     category: 'Produktivitas',
+  ),
+];
+
+/// Kurasi skill populer dari ekosistem Claude Code (awesome-claude-plugins).
+/// Mayoritas berupa paket instruksi: goose meng-clone repo lalu mengikuti
+/// SKILL.md/README saat relevan. PromptPack - bukan MCP.
+const List<PluginMeta> kClaudeSkillsRegistry = [
+  PluginMeta(
+    id: 'claude:superpowers',
+    name: 'Superpowers',
+    description:
+        'Framework skill agentic + metodologi software development. '
+        'Salah satu skill pack terpopuler.',
+    author: 'obra',
+    type: PluginType.promptPack,
+    source: 'https://github.com/obra/superpowers',
+    official: false,
+    category: 'Claude Skill',
+  ),
+  PluginMeta(
+    id: 'claude:agent-skills-official',
+    name: 'Agent Skills (resmi)',
+    description:
+        'Kumpulan skill resmi dari Anthropic: dokumen, slide, pdf, xlsx, dll.',
+    author: 'anthropics',
+    type: PluginType.promptPack,
+    source: 'https://github.com/anthropics/skills',
+    official: false,
+    category: 'Claude Skill',
+  ),
+  PluginMeta(
+    id: 'claude:karpathy-skills',
+    name: 'Andrej Karpathy Skills',
+    description:
+        'Satu file panduan perilaku coding dari observasi pitfall LLM '
+        'ala Andrej Karpathy.',
+    author: 'multica-ai',
+    type: PluginType.promptPack,
+    source: 'https://github.com/multica-ai/andrej-karpathy-skills',
+    official: false,
+    category: 'Claude Skill',
+  ),
+  PluginMeta(
+    id: 'claude:mattpocock-skills',
+    name: 'Skills for Real Engineers',
+    description: 'Skill engineering (TypeScript/dll) dari Matt Pocock.',
+    author: 'mattpocock',
+    type: PluginType.promptPack,
+    source: 'https://github.com/mattpocock/skills',
+    official: false,
+    category: 'Claude Skill',
+  ),
+  PluginMeta(
+    id: 'claude:rea',
+    name: 'REA - Reverse Engineer Anything',
+    description: 'Reverse engineering dari perilaku app sampai native binary.',
+    author: 'morluto',
+    type: PluginType.promptPack,
+    source: 'https://github.com/morluto/rea',
+    official: false,
+    category: 'Claude Skill',
+  ),
+  PluginMeta(
+    id: 'claude:ecc',
+    name: 'ECC - Agent Harness',
+    description:
+        'Optimasi performa agent: skills, instincts, memory, security, '
+        'research-first development.',
+    author: 'affaan-m',
+    type: PluginType.promptPack,
+    source: 'https://github.com/affaan-m/ECC',
+    official: false,
+    category: 'Claude Skill',
+  ),
+  PluginMeta(
+    id: 'claude:ui-ux-pro-max',
+    name: 'UI/UX Pro Max Skill',
+    description: 'Design intelligence untuk UI/UX profesional lintas platform.',
+    author: 'nextlevelbuilder',
+    type: PluginType.promptPack,
+    source: 'https://github.com/nextlevelbuilder/ui-ux-pro-max-skill',
+    official: false,
+    category: 'Claude Skill',
+  ),
+  PluginMeta(
+    id: 'claude:graphify',
+    name: 'Graphify',
+    description:
+        'Ubah codebase (docs, SQL schema, config, PDF) jadi knowledge '
+        'graph yang bisa di-query. Tanpa vector store.',
+    author: 'Graphify-Labs',
+    type: PluginType.promptPack,
+    source: 'https://github.com/Graphify-Labs/graphify',
+    official: false,
+    category: 'Claude Skill',
+  ),
+  PluginMeta(
+    id: 'claude:impeccable',
+    name: 'Impeccable',
+    description:
+        'Kosakata desain untuk coding agent: polish, bolder, critique.',
+    author: 'pbakaus',
+    type: PluginType.promptPack,
+    source: 'https://github.com/pbakaus/impeccable',
+    official: false,
+    category: 'Claude Skill',
+  ),
+  PluginMeta(
+    id: 'claude:last30days',
+    name: 'Last 30 Days',
+    description:
+        'Skill riset topik terbaru (30 hari) dari Reddit, X, YouTube, '
+        'berita - ala search engine agentic.',
+    author: 'mvanhorn',
+    type: PluginType.promptPack,
+    source: 'https://github.com/mvanhorn/last30days-skill',
+    official: false,
+    category: 'Claude Skill',
+  ),
+  PluginMeta(
+    id: 'claude:humanizer',
+    name: 'Humanizer',
+    description:
+        'Menghapus ciri-ciri tulisan AI-generated dari teks hasil agent.',
+    author: 'blader',
+    type: PluginType.promptPack,
+    source: 'https://github.com/blader/humanizer',
+    official: false,
+    category: 'Claude Skill',
+  ),
+  PluginMeta(
+    id: 'claude:caveman',
+    name: 'Caveman (Hemat Token)',
+    description:
+        'Skill + proxy lokal: jawaban agent lebih pendek & hemat token. '
+        'Cocok untuk hemat kuota.',
+    author: 'JuliusBrussee',
+    type: PluginType.promptPack,
+    source: 'https://github.com/JuliusBrussee/caveman',
+    official: false,
+    category: 'Claude Skill',
+  ),
+  PluginMeta(
+    id: 'claude:agent-reach',
+    name: 'Agent Reach',
+    description:
+        'Beri agent "mata" ke internet: baca & cari di Twitter, Reddit, '
+        'YouTube, GitHub, dll.',
+    author: 'Panniantong',
+    type: PluginType.promptPack,
+    source: 'https://github.com/Panniantong/Agent-Reach',
+    official: false,
+    category: 'Claude Skill',
+  ),
+  PluginMeta(
+    id: 'claude:prompts-chat',
+    name: 'Prompts.chat',
+    description:
+        'Koleksi prompt populer (fka Awesome ChatGPT Prompts) sebagai '
+        'referensi instruksi.',
+    author: 'f',
+    type: PluginType.promptPack,
+    source: 'https://github.com/f/prompts.chat',
+    official: false,
+    category: 'Claude Skill',
+  ),
+  PluginMeta(
+    id: 'context7',
+    name: 'Context7 (MCP)',
+    description:
+        'Dokumentasi library selalu up-to-date langsung di context agent. '
+        'MCP server - jalan native di goose.',
+    author: 'upstash',
+    type: PluginType.mcpStdio,
+    command: 'npx',
+    args: ['-y', '@upstash/context7-mcp'],
+    source: 'https://github.com/upstash/context7',
+    official: false,
+    category: 'Dev Tools',
   ),
 ];
 

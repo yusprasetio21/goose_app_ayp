@@ -791,6 +791,7 @@ class _PluginScreenState extends State<PluginScreen> {
                 PluginType.builtin => Icons.verified_outlined,
                 PluginType.mcpStdio => Icons.terminal_rounded,
                 PluginType.mcpHttp => Icons.cloud_outlined,
+                PluginType.promptPack => Icons.auto_awesome_outlined,
               }, size: 22),
             ),
             if (inst)
