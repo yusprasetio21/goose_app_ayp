@@ -1810,12 +1810,27 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ? 'Terhubung - ketuk untuk sambung ulang'
                 : 'Sambung ulang',
             onPressed: _connecting ? null : _reconnect,
-            icon: Badge(
-              isLabelVisible: true,
-              smallSize: 9,
-              backgroundColor: _statusColor(),
-              offset: const Offset(3, -3),
-              child: const Icon(Icons.sync),
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(Icons.sync, size: 22),
+                Positioned(
+                  right: -1,
+                  top: -1,
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: _statusColor(),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Theme.of(context).colorScheme.surface,
+                        width: 1.5,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           IconButton(
@@ -1842,24 +1857,50 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             icon: const Icon(Icons.schedule_outlined),
           ),
           IconButton(
-            tooltip: 'Extension',
-            onPressed: _openExtensions,
-            icon: const Icon(Icons.extension_rounded),
-          ),
-          IconButton(
-            tooltip: 'Riwayat sesi',
-            onPressed: _openSessions,
-            icon: const Icon(Icons.history),
-          ),
-          IconButton(
             tooltip: 'Sesi baru',
             onPressed: _newChat,
             icon: const Icon(Icons.add_comment_outlined),
           ),
-          IconButton(
-            tooltip: 'Pengaturan',
-            onPressed: _openSettings,
-            icon: const Icon(Icons.settings_outlined),
+          PopupMenuButton<String>(
+            tooltip: 'Lainnya',
+            icon: const Icon(Icons.more_vert),
+            onSelected: (v) {
+              if (v == 'ext') _openExtensions();
+              if (v == 'hist') _openSessions();
+              if (v == 'set') _openSettings();
+            },
+            itemBuilder: (ctx) => const [
+              PopupMenuItem(
+                value: 'ext',
+                child: Row(
+                  children: [
+                    Icon(Icons.extension_rounded, size: 20),
+                    SizedBox(width: 12),
+                    Text('Extension'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'hist',
+                child: Row(
+                  children: [
+                    Icon(Icons.history, size: 20),
+                    SizedBox(width: 12),
+                    Text('Riwayat sesi'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'set',
+                child: Row(
+                  children: [
+                    Icon(Icons.settings_outlined, size: 20),
+                    SizedBox(width: 12),
+                    Text('Pengaturan'),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),
