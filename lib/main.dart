@@ -1929,6 +1929,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       'assistant' => Icons.smart_toy_outlined,
       'thought' => Icons.psychology_outlined,
       'tool' => Icons.build_outlined,
+      '' => Icons.forum_outlined,
       _ => Icons.info_outline,
     };
     final content = (r['content'] ?? '')
@@ -1952,7 +1953,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
       ),
       subtitle: Text(
-        content.isEmpty ? '(kosong)' : content,
+        kind.isEmpty
+            ? 'Cocok di judul chat - ketuk untuk buka'
+            : (content.isEmpty ? '(kosong)' : content),
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(fontSize: 12.5),
@@ -1975,6 +1978,134 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         );
       },
     );
+  }
+
+  /// Cari pesan di chat aktif (semua entri yang sudah dimuat).
+  void _searchInChat() {
+    final qC = TextEditingController();
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+        child: StatefulBuilder(
+          builder: (ctx, setSt) {
+            final q = qC.text.trim().toLowerCase();
+            final hits = <int>[];
+            if (q.isNotEmpty) {
+              for (var i = 0; i < _entries.length; i++) {
+                if (_entryText(_entries[i]).toLowerCase().contains(q)) {
+                  hits.add(i);
+                }
+              }
+            }
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: qC,
+                      autofocus: true,
+                      decoration: InputDecoration(
+                        hintText: 'Cari di chat ini...',
+                        prefixIcon: const Icon(Icons.search, size: 20),
+                        isDense: true,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onChanged: (_) => setSt(() {}),
+                    ),
+                    const SizedBox(height: 8),
+                    if (q.isEmpty)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          'Ketik kata kunci untuk mencari di '
+                          '${_entries.length} pesan yang dimuat.',
+                          style: Theme.of(ctx).textTheme.bodySmall,
+                        ),
+                      )
+                    else if (hits.isEmpty)
+                      const Align(
+                        alignment: Alignment.centerLeft,
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8),
+                          child: Text('Tidak ada hasil di chat ini.'),
+                        ),
+                      )
+                    else ...[
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          '${hits.length} hasil:',
+                          style: Theme.of(ctx).textTheme.labelSmall,
+                        ),
+                      ),
+                      Flexible(
+                        child: ListView(
+                          shrinkWrap: true,
+                          children: [
+                            for (final i in hits)
+                              ListTile(
+                                dense: true,
+                                leading: Icon(switch (_entries[i]) {
+                                  _UserMsg() => Icons.person_outline,
+                                  _AssistantMsg() => Icons.smart_toy_outlined,
+                                  _ThoughtMsg() => Icons.psychology_outlined,
+                                  _ => Icons.info_outline,
+                                }, size: 18),
+                                title: Text(
+                                  _entryText(_entries[i]),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13),
+                                ),
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  _jumpToIndexApprox(i);
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  String _entryText(_Entry e) {
+    if (e is _UserMsg) return e.text;
+    if (e is _AssistantMsg) return e.text;
+    if (e is _ThoughtMsg) return e.text;
+    if (e is _InfoMsg) return e.text;
+    if (e is _ToolEntry) return e.call.title ?? e.call.name ?? '';
+    return '';
+  }
+
+  /// Lompat perkiraan ke entri ke-[idx] (posisi proporsional).
+  void _jumpToIndexApprox(int idx) {
+    if (!_scroll.hasClients) return;
+    final n = _entries.length;
+    if (n <= 1) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scroll.hasClients) return;
+      final target = _scroll.position.maxScrollExtent * (idx / n);
+      _scroll.animateTo(
+        target.clamp(0.0, _scroll.position.maxScrollExtent).toDouble(),
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
+    });
   }
 
   Future<void> _openSessions() async {
@@ -2379,6 +2510,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               if (v == 'hist') _openSessions();
               if (v == 'set') _openSettings();
               if (v == 'ppt') _newPresentation();
+              if (v == 'cari') _searchInChat();
             },
             itemBuilder: (ctx) => const [
               PopupMenuItem(
@@ -2388,6 +2520,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     Icon(Icons.slideshow_outlined, size: 20),
                     SizedBox(width: 12),
                     Text('Buat Presentasi'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'cari',
+                child: Row(
+                  children: [
+                    Icon(Icons.search, size: 20),
+                    SizedBox(width: 12),
+                    Text('Cari di chat ini'),
                   ],
                 ),
               ),

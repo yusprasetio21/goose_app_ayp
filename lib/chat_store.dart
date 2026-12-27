@@ -136,7 +136,8 @@ class ChatStore {
     return (r.first['c'] as int?) ?? 0;
   }
 
-  /// Cari di SEMUA chat (fitur search di sheet riwayat).
+  /// Cari di SEMUA chat: cocokkan JUDUL sesi + ISI pesan.
+  /// Judul cocok -> baris kind='' (level chat). Isi cocok -> per pesan.
   static Future<List<Map<String, Object?>>> searchMessages(
     String query, {
     int limit = 60,
@@ -144,14 +145,34 @@ class ChatStore {
     final q = query.trim();
     if (q.isEmpty) return const [];
     final db = await _open();
-    return db.rawQuery(
+    final like = '%${_likeEscape(q)}%';
+    // 1) Judul sesi yang cocok.
+    final titleRows = await db.rawQuery(
+      "SELECT s.session_id AS session_id, s.title AS title, '' AS kind, "
+      "'' AS content, s.updated_at AS created_at "
+      "FROM sessions s WHERE s.title LIKE ? ESCAPE '\\' "
+      "ORDER BY s.updated_at DESC LIMIT ?",
+      [like, limit],
+    );
+    // 2) Pesan yang isinya cocok.
+    final msgRows = await db.rawQuery(
       "SELECT m.session_id AS session_id, s.title AS title, m.kind AS kind, "
       "m.content AS content, m.created_at AS created_at "
       "FROM messages m LEFT JOIN sessions s ON s.session_id = m.session_id "
       "WHERE m.content LIKE ? ESCAPE '\\' "
       "ORDER BY m.created_at DESC LIMIT ?",
-      ['%${_likeEscape(q)}%', limit],
+      [like, limit],
     );
+    final seen = <String>{};
+    final out = <Map<String, Object?>>[];
+    for (final r in titleRows) {
+      if (seen.add('${r['session_id']}')) out.add(r);
+    }
+    for (final r in msgRows) {
+      if (out.length >= limit) break;
+      if (seen.add('${r['session_id']}|${r['created_at']}')) out.add(r);
+    }
+    return out;
   }
 
   static String _likeEscape(String s) =>
