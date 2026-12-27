@@ -804,6 +804,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           }
         }
       }
+      if (_sessionId != null && _chosenModel != null) {
+        try {
+          await _client.setModel(_sessionId!, _chosenModel!);
+        } catch (_) {}
+      }
     } catch (e) {
       _setStatus('Gagal: $e', isError: true);
     } finally {
@@ -1406,6 +1411,67 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   /// Kirim prompt tanpa lewat composer (dipakai fitur manajemen).
+  // --- Model switching (Settings > MODEL) -------------------------------
+
+  /// Model terpilih di settings (null kalau belum memilih).
+  String? get _chosenModel =>
+      _settings.selectedModel.isEmpty ? null : _settings.selectedModel;
+
+  /// Ambil daftar model dari server (session configOptions - inventory
+  /// provider). Fallback: buat sesi sementara kalau sesi aktif belum
+  /// memberi daftar.
+  Future<List<ModelConfig>> _discoverModels() async {
+    if (!_client.isConnected) {
+      _setStatus('Menyambung...');
+      await _reconnect();
+    }
+    if (!_client.isConnected) {
+      throw Exception('Tidak terhubung ke server goose');
+    }
+    var ctx = _client.activeContext;
+    if (ctx == null || ctx.models.isEmpty) {
+      try {
+        // Sesi sementara hanya untuk minta daftar model; id tidak dipakai.
+        await _client.newSession(_settings.cwd, model: _chosenModel);
+        ctx = _client.activeContext;
+      } catch (_) {}
+    }
+    if (ctx == null || ctx.models.isEmpty) {
+      throw Exception(
+        'Server tidak memberi daftar model (configOptions kosong) - '
+        'cek provider di VM (goose configure).',
+      );
+    }
+    final found = ctx.models
+        .map((m) => ModelConfig.fromBridge(m.value, name: m.name))
+        .toList();
+    try {
+      await _settings.mergeBridgeModels(found);
+    } catch (_) {}
+    return found;
+  }
+
+  /// Terapkan model ke sesi berjalan via ACP session/set_config_option
+  /// (tanpa restart aplikasi/sesi).
+  Future<bool> _applyModel(String modelId) async {
+    final sid = _sessionId;
+    if (sid == null || sid.isEmpty) {
+      _setStatus('Belum ada sesi aktif - model dipakai saat sesi dibuat');
+      return false;
+    }
+    try {
+      final used = await _client.setModel(sid, modelId);
+      if (used != null && used.isNotEmpty) {
+        _setStatus('Model aktif: $used');
+        return true;
+      }
+      return false;
+    } catch (e) {
+      _setStatus('Gagal ganti model: $e', isError: true);
+      return false;
+    }
+  }
+
   // --- Scheduler: jalankan perintah VM via chat -------------------------
 
   Future<void> _runVmCommand(String prompt) async {
@@ -1519,7 +1585,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!_client.isConnected) {
         throw AcpException('Tidak bisa tersambung ke server');
       }
-      _sessionId ??= await _client.newSession(_settings.cwd);
+      _sessionId ??= await _client.newSession(
+        _settings.cwd,
+        model: _chosenModel,
+      );
       _settings.lastSessionId = _sessionId!;
       await _settings.save();
       await _persistEntries(); // simpan prompt user ke DB lokal
@@ -1810,7 +1879,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _openSettings() async {
     final saved = await Navigator.push<bool>(
       context,
-      MaterialPageRoute(builder: (_) => SettingsScreen(settings: _settings)),
+      MaterialPageRoute(
+        builder: (_) => SettingsScreen(
+          settings: _settings,
+          discoverModels: _discoverModels,
+          onApplyModel: _applyModel,
+        ),
+      ),
     );
     if (saved == true) {
       await _reconnect();

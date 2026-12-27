@@ -175,4 +175,16 @@ class Settings {
   void selectModel(String? id) {
     selectedModel = id ?? '';
   }
+
+  /// Gabungkan hasil discovery model (bridge/session configOptions) ke
+  /// daftar tersimpan tanpa duplikat, supaya tampil walau offline.
+  Future<void> mergeBridgeModels(List<ModelConfig> found) async {
+    var changed = false;
+    for (final m in found) {
+      if (models.any((x) => x.id == m.id)) continue;
+      models.add(m);
+      changed = true;
+    }
+    if (changed) await save();
+  }
 }
