@@ -110,6 +110,53 @@ class ChatStore {
     return db.query('sessions', orderBy: 'updated_at DESC');
   }
 
+  /// Halaman pesan terakhir (atau sebelum [beforeId]) - untuk pagination.
+  static Future<List<Map<String, Object?>>> loadMessagesPage(
+    String sessionId, {
+    int limit = 50,
+    int? beforeId,
+  }) async {
+    final db = await _open();
+    final rows = await db.query(
+      'messages',
+      where: beforeId == null ? 'session_id = ?' : 'session_id = ? AND id < ?',
+      whereArgs: beforeId == null ? [sessionId] : [sessionId, beforeId],
+      orderBy: 'id DESC',
+      limit: limit,
+    );
+    return rows.reversed.toList();
+  }
+
+  static Future<int> countMessages(String sessionId) async {
+    final db = await _open();
+    final r = await db.rawQuery(
+      'SELECT COUNT(*) AS c FROM messages WHERE session_id = ?',
+      [sessionId],
+    );
+    return (r.first['c'] as int?) ?? 0;
+  }
+
+  /// Cari di SEMUA chat (fitur search di sheet riwayat).
+  static Future<List<Map<String, Object?>>> searchMessages(
+    String query, {
+    int limit = 60,
+  }) async {
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    final db = await _open();
+    return db.rawQuery(
+      "SELECT m.session_id AS session_id, s.title AS title, m.kind AS kind, "
+      "m.content AS content, m.created_at AS created_at "
+      "FROM messages m LEFT JOIN sessions s ON s.session_id = m.session_id "
+      "WHERE m.content LIKE ? ESCAPE '\\' "
+      "ORDER BY m.created_at DESC LIMIT ?",
+      ['%${_likeEscape(q)}%', limit],
+    );
+  }
+
+  static String _likeEscape(String s) =>
+      s.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_');
+
   static Future<void> deleteSession(String sessionId) async {
     final db = await _open();
     await db.delete(

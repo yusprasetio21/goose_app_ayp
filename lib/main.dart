@@ -395,6 +395,8 @@ abstract class _Entry {
   DateTime time = DateTime.now();
   // Sudah tersimpan di DB lokal (mencegah duplikat saat persist ulang).
   bool saved = false;
+  // id baris DB asal (untuk pagination riwayat ke belakang).
+  int? dbId;
 }
 
 class _Attachment {
@@ -596,6 +598,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// Follow hidup lagi lewat tombol panah bawah atau scroll ke dasar.
   // --- Penyimpanan riwayat lokal (SQLite) -------------------------------
 
+  // Pagination riwayat: muat bertahap, hemat memori & kuota.
+  int? _oldestLoadedId;
+  bool _hasMoreHistory = false;
+  bool _loadingOlder = false;
+  int _dbTotalMessages = 0;
+
   /// Simpan semua entri yang belum tersimpan ke DB lokal.
   Future<void> _persistEntries() async {
     final sid = _sessionId;
@@ -633,41 +641,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  /// Muat riwayat sesi dari DB lokal. true kalau ada isinya.
+  /// Muat riwayat sesi dari DB lokal (hanya 50 pesan terakhir; sisanya
+  /// dimuat bertahap saat scroll ke atas). true kalau ada isinya.
   Future<bool> _loadEntriesFromLocal(String sid) async {
     try {
-      final rows = await ChatStore.loadMessages(sid);
+      final rows = await ChatStore.loadMessagesPage(sid, limit: 50);
       if (rows.isEmpty) return false;
-      final loaded = <_Entry>[];
-      for (final r in rows) {
-        final kind = (r['kind'] ?? '').toString();
-        final content = (r['content'] ?? '').toString();
-        final extra = (r['extra'] ?? '').toString();
-        switch (kind) {
-          case 'user':
-            loaded.add(_UserMsg(content)..saved = true);
-            break;
-          case 'assistant':
-            loaded.add(_AssistantMsg(content)..saved = true);
-            break;
-          case 'thought':
-            loaded.add(_ThoughtMsg(content)..saved = true);
-            break;
-          case 'tool':
-            loaded.add(
-              _ToolEntry(
-                AcpToolCall(
-                  toolCallId: extra,
-                  title: content,
-                  status: 'completed',
-                ),
-              )..saved = true,
-            );
-            break;
-          default:
-            loaded.add(_InfoMsg(content)..saved = true);
-        }
-      }
+      final loaded = _entriesFromRows(rows);
+      _dbTotalMessages = await ChatStore.countMessages(sid);
+      _oldestLoadedId = loaded.first.dbId;
+      _hasMoreHistory = _dbTotalMessages > loaded.length;
       if (!mounted) return true;
       setState(() {
         _entries
@@ -681,6 +664,120 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Ubah baris DB jadi entri chat (dipakai load awal & pagination).
+  List<_Entry> _entriesFromRows(List<Map<String, Object?>> rows) {
+    final loaded = <_Entry>[];
+    for (final r in rows) {
+      final kind = (r['kind'] ?? '').toString();
+      final content = (r['content'] ?? '').toString();
+      final extra = (r['extra'] ?? '').toString();
+      switch (kind) {
+        case 'user':
+          loaded.add(_UserMsg(content)..saved = true);
+          break;
+        case 'assistant':
+          loaded.add(_AssistantMsg(content)..saved = true);
+          break;
+        case 'thought':
+          loaded.add(_ThoughtMsg(content)..saved = true);
+          break;
+        case 'tool':
+          loaded.add(
+            _ToolEntry(
+              AcpToolCall(
+                toolCallId: extra,
+                title: content,
+                status: 'completed',
+              ),
+            )..saved = true,
+          );
+          break;
+        default:
+          loaded.add(_InfoMsg(content)..saved = true);
+      }
+      loaded.last.dbId = (r['id'] as int?);
+    }
+    return loaded;
+  }
+
+  /// Muat halaman lebih lama saat user scroll ke atas.
+  Future<void> _loadOlderMessages() async {
+    if (_loadingOlder || !_hasMoreHistory) return;
+    final sid = _sessionId;
+    final oldest = _oldestLoadedId;
+    if (sid == null || oldest == null) return;
+    _loadingOlder = true;
+    if (mounted) setState(() {});
+    final oldMax = _scroll.hasClients ? _scroll.position.maxScrollExtent : 0.0;
+    final prevOffset = _scroll.hasClients ? _scroll.position.pixels : 0.0;
+    try {
+      final rows = await ChatStore.loadMessagesPage(
+        sid,
+        limit: 50,
+        beforeId: oldest,
+      );
+      if (rows.isEmpty) {
+        _hasMoreHistory = false;
+        return;
+      }
+      final loaded = _entriesFromRows(rows);
+      if (!mounted) return;
+      setState(() => _entries.insertAll(0, loaded));
+      _oldestLoadedId = loaded.first.dbId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) {
+          final added = _scroll.position.maxScrollExtent - oldMax;
+          _scroll.jumpTo(
+            (prevOffset + added)
+                .clamp(0.0, _scroll.position.maxScrollExtent)
+                .toDouble(),
+          );
+        }
+      });
+    } catch (_) {
+    } finally {
+      _loadingOlder = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Widget _buildOlderIndicator() {
+    if (_loadingOlder) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 14),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            SizedBox(width: 10),
+            Text('Memuat pesan lama...', style: TextStyle(fontSize: 12.5)),
+          ],
+        ),
+      );
+    }
+    if (!_hasMoreHistory) return const SizedBox.shrink();
+    final remaining = (_dbTotalMessages - _entries.length).clamp(0, 999999);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Center(
+        child: TextButton.icon(
+          onPressed: _loadOlderMessages,
+          icon: const Icon(Icons.expand_less, size: 18),
+          label: Text(
+            remaining > 0
+                ? 'Muat $remaining pesan lebih lama'
+                : 'Muat pesan lebih lama',
+            style: const TextStyle(fontSize: 12.5),
+          ),
+        ),
+      ),
+    );
   }
 
   /// Langsung lompat ke pesan terbaru tanpa animasi (riwayat lokal).
@@ -732,6 +829,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _onScroll() {
     if (!_scroll.hasClients) return;
     final pos = _scroll.position;
+    // Sampai paling atas -> muat halaman riwayat lebih lama (pagination).
+    if (_hasMoreHistory && !_loadingOlder && pos.pixels < 80) {
+      _loadOlderMessages();
+    }
     final dist = pos.maxScrollExtent - pos.pixels;
     // User scroll naik saat AI menjawab -> matikan auto-follow (bebas baca).
     if (dist > 80 && _autoFollow && _busy) _autoFollow = false;
@@ -1782,6 +1883,110 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _scrollToBottom(force: true);
   }
 
+  Widget _buildSearchResults(BuildContext ctx, String q) {
+    final theme = Theme.of(ctx);
+    return FutureBuilder<List<Map<String, Object?>>>(
+      key: ValueKey('chatsearch-$q'),
+      future: ChatStore.searchMessages(q),
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(
+              child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          );
+        }
+        final rows = snap.data ?? const [];
+        if (rows.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              'Tidak ada chat yang cocok dengan "$q".',
+              style: theme.textTheme.bodySmall,
+            ),
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '${rows.length} hasil di semua chat (terbaru dulu):',
+                  style: theme.textTheme.labelSmall,
+                ),
+              ),
+            ),
+            for (final r in rows) _searchResultTile(ctx, r),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _searchResultTile(BuildContext ctx, Map<String, Object?> r) {
+    final theme = Theme.of(ctx);
+    final kind = (r['kind'] ?? '').toString();
+    final icon = switch (kind) {
+      'user' => Icons.person_outline,
+      'assistant' => Icons.smart_toy_outlined,
+      'thought' => Icons.psychology_outlined,
+      'tool' => Icons.build_outlined,
+      _ => Icons.info_outline,
+    };
+    final content = (r['content'] ?? '')
+        .toString()
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    final t = (r['title'] ?? '').toString();
+    final ms = int.tryParse('${r['created_at'] ?? ''}');
+    final dt = ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+    final when = dt == null
+        ? ''
+        : '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')} '
+              '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+    return ListTile(
+      dense: true,
+      leading: Icon(icon, size: 20),
+      title: Text(
+        t.isEmpty ? (r['session_id'] ?? '').toString() : t,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+      ),
+      subtitle: Text(
+        content.isEmpty ? '(kosong)' : content,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 12.5),
+      ),
+      trailing: when.isEmpty
+          ? null
+          : Text(
+              when,
+              style: TextStyle(
+                fontSize: 11,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+      onTap: () {
+        final sid = (r['session_id'] ?? '').toString();
+        if (sid.isEmpty) return;
+        Navigator.pop(
+          ctx,
+          AcpSessionInfo(sessionId: sid, cwd: _settings.cwd, title: t),
+        );
+      },
+    );
+  }
+
   Future<void> _openSessions() async {
     if (!_client.isConnected) {
       _setStatus('Belum terhubung', isError: true);
@@ -1826,6 +2031,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       isScrollControlled: true,
       builder: (ctx) {
         var local = List<AcpSessionInfo>.from(sessions);
+        var q = '';
         return StatefulBuilder(
           builder: (ctx, setModalState) {
             return SafeArea(
@@ -1854,129 +2060,146 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         ),
                       ),
                     ),
-                    if (local.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: TextField(
+                        decoration: InputDecoration(
+                          hintText: 'Cari di semua chat...',
+                          prefixIcon: const Icon(Icons.search, size: 20),
+                          isDense: true,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onChanged: (v) => setModalState(() => q = v),
+                      ),
+                    ),
+                    if (q.trim().isNotEmpty)
+                      _buildSearchResults(ctx, q.trim())
+                    else if (local.isEmpty)
                       const Padding(
                         padding: EdgeInsets.all(16),
                         child: Text('Belum ada sesi di server.'),
                       ),
-                    ...local.map(
-                      (s) => Dismissible(
-                        key: ValueKey('session-${s.sessionId}'),
-                        direction: DismissDirection.startToEnd,
-                        background: Container(
-                          alignment: Alignment.centerLeft,
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
-                          color: Theme.of(ctx).colorScheme.errorContainer,
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.delete_outline_rounded,
-                                color: Theme.of(
-                                  ctx,
-                                ).colorScheme.onErrorContainer,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Hapus',
-                                style: TextStyle(
+                    if (q.trim().isEmpty)
+                      ...local.map(
+                        (s) => Dismissible(
+                          key: ValueKey('session-${s.sessionId}'),
+                          direction: DismissDirection.startToEnd,
+                          background: Container(
+                            alignment: Alignment.centerLeft,
+                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            color: Theme.of(ctx).colorScheme.errorContainer,
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.delete_outline_rounded,
                                   color: Theme.of(
                                     ctx,
                                   ).colorScheme.onErrorContainer,
-                                  fontWeight: FontWeight.w600,
                                 ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        confirmDismiss: (_) async {
-                          try {
-                            await _client
-                                .deleteSession(s.sessionId)
-                                .timeout(const Duration(seconds: 15));
-                            if (ctx.mounted) {
-                              ScaffoldMessenger.of(ctx).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Sesi dihapus dari server'),
-                                  duration: Duration(seconds: 2),
-                                ),
-                              );
-                            }
-                          } catch (e) {
-                            if (ctx.mounted) {
-                              ScaffoldMessenger.of(ctx).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Gagal hapus sesi: $e - sesi tetap di daftar',
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Hapus',
+                                  style: TextStyle(
+                                    color: Theme.of(
+                                      ctx,
+                                    ).colorScheme.onErrorContainer,
+                                    fontWeight: FontWeight.w600,
                                   ),
-                                  backgroundColor: Theme.of(
-                                    ctx,
-                                  ).colorScheme.error,
                                 ),
-                              );
+                              ],
+                            ),
+                          ),
+                          confirmDismiss: (_) async {
+                            try {
+                              await _client
+                                  .deleteSession(s.sessionId)
+                                  .timeout(const Duration(seconds: 15));
+                              if (ctx.mounted) {
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Sesi dihapus dari server'),
+                                    duration: Duration(seconds: 2),
+                                  ),
+                                );
+                              }
+                            } catch (e) {
+                              if (ctx.mounted) {
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Gagal hapus sesi: $e - sesi tetap di daftar',
+                                    ),
+                                    backgroundColor: Theme.of(
+                                      ctx,
+                                    ).colorScheme.error,
+                                  ),
+                                );
+                              }
+                              return false; // jangan hilang palsu dari tampilan
                             }
-                            return false; // jangan hilang palsu dari tampilan
-                          }
-                          if (ctx.mounted) {
-                            setModalState(() {
-                              local.removeWhere(
-                                (x) => x.sessionId == s.sessionId,
-                              );
-                            });
-                          }
-                          try {
-                            await ChatStore.deleteSession(s.sessionId);
-                          } catch (_) {}
-                          if (_sessionId == s.sessionId && mounted) {
-                            setState(() {
-                              _sessionId = null;
-                              _entries.clear();
-                              _status = 'Sesi dihapus dari riwayat';
-                            });
-                            _settings.lastSessionId = '';
-                            await _settings.save();
-                          }
-                          return true;
-                        },
-                        onDismissed: (_) {},
-                        child: ListTile(
-                          leading: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: Theme.of(
-                                ctx,
-                              ).colorScheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(10),
+                            if (ctx.mounted) {
+                              setModalState(() {
+                                local.removeWhere(
+                                  (x) => x.sessionId == s.sessionId,
+                                );
+                              });
+                            }
+                            try {
+                              await ChatStore.deleteSession(s.sessionId);
+                            } catch (_) {}
+                            if (_sessionId == s.sessionId && mounted) {
+                              setState(() {
+                                _sessionId = null;
+                                _entries.clear();
+                                _status = 'Sesi dihapus dari riwayat';
+                              });
+                              _settings.lastSessionId = '';
+                              await _settings.save();
+                            }
+                            return true;
+                          },
+                          onDismissed: (_) {},
+                          child: ListTile(
+                            leading: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: Theme.of(
+                                  ctx,
+                                ).colorScheme.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.chat_bubble_outline_rounded,
+                                size: 18,
+                              ),
                             ),
-                            child: const Icon(
-                              Icons.chat_bubble_outline_rounded,
-                              size: 18,
+                            title: Text(
+                              s.title ?? s.sessionId,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
+                            subtitle: Text(
+                              s.updatedAt ?? s.cwd,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: _sessionId == s.sessionId
+                                ? Icon(
+                                    Icons.check_circle_rounded,
+                                    color: Theme.of(ctx).colorScheme.primary,
+                                    size: 18,
+                                  )
+                                : const Icon(
+                                    Icons.chevron_left_rounded,
+                                    size: 18,
+                                  ),
+                            onTap: () => Navigator.pop(ctx, s),
                           ),
-                          title: Text(
-                            s.title ?? s.sessionId,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            s.updatedAt ?? s.cwd,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: _sessionId == s.sessionId
-                              ? Icon(
-                                  Icons.check_circle_rounded,
-                                  color: Theme.of(ctx).colorScheme.primary,
-                                  size: 18,
-                                )
-                              : const Icon(
-                                  Icons.chevron_left_rounded,
-                                  size: 18,
-                                ),
-                          onTap: () => Navigator.pop(ctx, s),
                         ),
                       ),
-                    ),
                     const SizedBox(height: 8),
                   ],
                 ),
@@ -2291,9 +2514,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                 12,
                                 10,
                               ),
-                              itemCount: _entries.length,
+                              itemCount:
+                                  _entries.length +
+                                  ((_hasMoreHistory || _loadingOlder) ? 1 : 0),
                               itemBuilder: (context, i) {
-                                final e = _entries[i];
+                                if ((_hasMoreHistory || _loadingOlder) &&
+                                    i == 0) {
+                                  return _buildOlderIndicator();
+                                }
+                                final e =
+                                    _entries[(_hasMoreHistory || _loadingOlder)
+                                        ? i - 1
+                                        : i];
                                 final w = _buildEntry(e);
                                 // Key utk navigator pertanyaan (pill di atas).
                                 if (e is _UserMsg) {
