@@ -1560,6 +1560,81 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
+  /// Fase 3: pasang seluruh plugin preset proyek dalam SATU tugas agent.
+  Future<void> _installPreset(List<PluginMeta> metas) async {
+    if (metas.isEmpty) return;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    if (_busy || _connecting) {
+      _setStatus('Tunggu proses berjalan selesai dulu', isError: true);
+      return;
+    }
+    _input.text = _presetInstallPrompt(metas);
+    await _send();
+    try {
+      final inst = await PluginStore.loadInstalled();
+      for (final m in metas) {
+        inst.add(m.id);
+      }
+      await PluginStore.saveInstalled(inst);
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  String _presetInstallPrompt(List<PluginMeta> metas) {
+    final buf = StringBuffer()
+      ..write(
+        'TUGAS: siapkan preset proyek di VM ini. Pasang ${metas.length} '
+        'plugin goose berikut SATU PER SATU sesuai urutan, tanpa bertanya '
+        'ulang, tanpa mengubah extension lain yang sudah ada.\n',
+      );
+    for (var i = 0; i < metas.length; i++) {
+      final meta = metas[i];
+      final safeId = meta.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '-');
+      final isSkill = meta.type == PluginType.promptPack;
+      final dir = isSkill
+          ? r'C:\Users\Admin\goose-plugins\skills'
+          : r'C:\Users\Admin\goose-plugins';
+      buf.write(
+        '\n=== PLUGIN ${i + 1}/${metas.length}: ${meta.name} '
+        '(id: ${meta.id}, jenis: ${meta.typeLabel}) ===\n',
+      );
+      if (isSkill) {
+        buf.write(
+          '1. git clone ${meta.source} ke $dir\\$safeId\\ '
+          '(kalau folder sudah ada: git pull).\n'
+          '2. Temukan SKILL.md / README.md di repo itu.\n'
+          '3. Buat $dir\\$safeId\\plugin.yaml berisi id, name, source, '
+          'jenis: skill, tanggal.\n'
+          '4. Buat $dir\\$safeId\\SUMMARY.md: ringkasan ATURAN UTAMA skill '
+          '(maks 15 baris, poin-poin, bahasa Indonesia).\n',
+        );
+      } else {
+        buf.write(
+          '1. Buat folder $dir\\$safeId\\ kalau belum ada.\n'
+          '2. Simpan $dir\\$safeId\\plugin.yaml (id, name, jenis, perintah '
+          'jalan: ${meta.runLabel}, source: ${meta.source}).\n'
+          '3. Siapkan dependency: npx -> cek "node --version"; uvx -> cek '
+          '"uv --version" (belum ada: pip install uv); repo -> git clone.\n'
+          '4. Daftarkan: cek dulu "goose mcp add --help" untuk syntax yang '
+          'benar, lalu tambahkan plugin ini.\n',
+        );
+      }
+      buf.write(
+        '5. Selesaikan plugin ini dulu, baru lanjut plugin berikutnya.\n',
+      );
+    }
+    buf.write(
+      '\nTERAKHIR:\n'
+      '- Verifikasi semua plugin terdaftar (goose mcp list / cek folder).\n'
+      '- Perbarui C:\\Users\\Admin\\goose-plugins\\installed.json: tambah '
+      'entry id + timestamp untuk SEMUA plugin di atas (pertahankan entry '
+      'lama).\n'
+      '- Laporkan ringkas per plugin: BERHASIL/GAGAL + kendala + cara '
+      'memakainya di sesi baru.\n',
+    );
+    return buf.toString();
+  }
+
   String _pluginInstallPrompt(PluginMeta meta, Map<String, String> env) {
     if (meta.type == PluginType.promptPack) return _skillInstallPrompt(meta);
     final safeId = meta.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '-');
@@ -1999,8 +2074,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (_) =>
-                      PluginScreen(onInstall: _installPluginFromCatalog),
+                  builder: (_) => PluginScreen(
+                    onInstall: _installPluginFromCatalog,
+                    onInstallPreset: _installPreset,
+                  ),
                 ),
               );
             },

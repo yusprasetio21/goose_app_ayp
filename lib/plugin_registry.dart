@@ -479,6 +479,59 @@ const List<PluginMeta> kClaudeSkillsRegistry = [
   ),
 ];
 
+/// Fase 3: preset plugin siap-pakai per jenis proyek.
+class ProjectPreset {
+  const ProjectPreset({
+    required this.id,
+    required this.emoji,
+    required this.name,
+    required this.description,
+    required this.pluginIds,
+  });
+  final String id;
+  final String emoji;
+  final String name;
+  final String description;
+  final List<String> pluginIds;
+}
+
+const kProjectPresets = <ProjectPreset>[
+  ProjectPreset(
+    id: 'web',
+    emoji: '\u{1F310}',
+    name: 'Web & Aplikasi',
+    description:
+        'Bangun website/aplikasi: baca file, tes via browser, dokumentasi library, UI/UX.',
+    pluginIds: ['filesystem', 'playwright', 'context7', 'claude:ui-ux-pro-max'],
+  ),
+  ProjectPreset(
+    id: 'data',
+    emoji: '\u{1F5C4}',
+    name: 'Data & Database',
+    description: 'Analisa data, query SQL, penalaran bertahap.',
+    pluginIds: ['filesystem', 'sqlite', 'sequential-thinking', 'postgres'],
+  ),
+  ProjectPreset(
+    id: 'riset',
+    emoji: '\u{1F50E}',
+    name: 'Riset & Laporan',
+    description: 'Cari info terkini, data 30 hari terakhir, tulisan bersih.',
+    pluginIds: [
+      'fetch',
+      'brave-search',
+      'claude:last30days',
+      'claude:humanizer',
+    ],
+  ),
+  ProjectPreset(
+    id: 'coding',
+    emoji: '\u{1F4BB}',
+    name: 'Coding Umum',
+    description: 'Workflow coding harian: file, git, skill superpowers.',
+    pluginIds: ['filesystem', 'git', 'github', 'claude:superpowers'],
+  ),
+];
+
 /// Simpan plugin custom + status terpasang di perangkat (SharedPreferences).
 class PluginStore {
   static const _kCustom = 'plugins.custom.v1';

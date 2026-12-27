@@ -11,12 +11,15 @@ import 'plugin_registry.dart';
 /// - Tambah plugin custom dari link GitHub + perintah instalasi.
 /// - Metadata lengkap per plugin. Instalasi ke VM menyusul di Fase 2.
 class PluginScreen extends StatefulWidget {
-  const PluginScreen({super.key, this.onInstall});
+  const PluginScreen({super.key, this.onInstall, this.onInstallPreset});
 
   /// Dipanggil saat user menekan "Instal ke VM". Implementasi ada di
   /// main.dart: kirim prompt terstruktur ke goose agent lewat chat.
   final Future<void> Function(PluginMeta meta, Map<String, String> envValues)?
   onInstall;
+
+  /// Fase 3: pasang beberapa plugin preset proyek sekaligus via agent.
+  final Future<void> Function(List<PluginMeta> metas)? onInstallPreset;
 
   @override
   State<PluginScreen> createState() => _PluginScreenState();
@@ -102,6 +105,7 @@ class _PluginScreenState extends State<PluginScreen> {
     final list = <PluginMeta>[...kOfficialRegistry, ..._custom];
     final q = _query.trim().toLowerCase();
     Iterable<PluginMeta> out = list;
+    if (_filter == 'Preset') return const <PluginMeta>[];
     if (_filter == 'Terpasang') {
       out = out.where((p) => _installed.contains(p.id));
     } else if (_filter == 'Official') {
@@ -126,6 +130,195 @@ class _PluginScreenState extends State<PluginScreen> {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text('URL dicopy: $url')));
+  }
+
+  Widget _buildPresetSection(ThemeData theme) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 6, 4, 2),
+            child: Text(
+              '\u26A1 Preset Proyek',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: Text(
+              'Satu klik untuk menyiapkan set plugin sesuai jenis proyek.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          for (final preset in kProjectPresets)
+            Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              clipBehavior: Clip.antiAlias,
+              child: ListTile(
+                leading: Text(
+                  preset.emoji,
+                  style: const TextStyle(fontSize: 26),
+                ),
+                title: Text(
+                  preset.name,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  '${preset.description}\n${preset.pluginIds.length} plugin',
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                isThreeLine: true,
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _presetSheet(preset),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  void _presetSheet(ProjectPreset preset) {
+    final all = [...kOfficialRegistry, ...kClaudeSkillsRegistry, ..._custom];
+    final plugins = <PluginMeta>[];
+    for (final id in preset.pluginIds) {
+      for (final p in all) {
+        if (p.id == id) {
+          plugins.add(p);
+          break;
+        }
+      }
+    }
+    final selected = <String>{
+      for (final p in plugins)
+        if (!_installed.contains(p.id) && p.env.isEmpty) p.id,
+    };
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(ctx).viewInsets.bottom,
+            ),
+            child: SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.72,
+              child: StatefulBuilder(
+                builder: (ctx, setSt) => Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                      child: Row(
+                        children: [
+                          Text(
+                            preset.emoji,
+                            style: const TextStyle(fontSize: 24),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Preset: ${preset.name}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Text(
+                        preset.description,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 20),
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        children: [
+                          for (final p in plugins)
+                            ListTile(
+                              leading: Icon(
+                                _installed.contains(p.id)
+                                    ? Icons.check_circle_rounded
+                                    : Icons.radio_button_unchecked,
+                                color: _installed.contains(p.id)
+                                    ? Colors.green
+                                    : null,
+                              ),
+                              title: Text(p.name),
+                              subtitle: Text(
+                                _installed.contains(p.id)
+                                    ? 'Sudah terpasang di VM'
+                                    : (p.env.isEmpty
+                                          ? 'Akan dipasang via agent'
+                                          : 'Butuh API key - pasang manual dari katalog'),
+                              ),
+                              trailing:
+                                  (!_installed.contains(p.id) &&
+                                      p.env.isNotEmpty)
+                                  ? const Icon(Icons.key_rounded, size: 18)
+                                  : null,
+                              onTap:
+                                  (_installed.contains(p.id) ||
+                                      p.env.isNotEmpty)
+                                  ? null
+                                  : () => setSt(() {
+                                      if (selected.contains(p.id)) {
+                                        selected.remove(p.id);
+                                      } else {
+                                        selected.add(p.id);
+                                      }
+                                    }),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: selected.isEmpty
+                              ? null
+                              : () {
+                                  final cb = widget.onInstallPreset;
+                                  final metas = plugins
+                                      .where((p) => selected.contains(p.id))
+                                      .toList();
+                                  Navigator.pop(ctx);
+                                  cb?.call(metas);
+                                },
+                          icon: const Icon(Icons.download_rounded),
+                          label: Text(
+                            selected.isEmpty
+                                ? 'Semua plugin preset sudah terpasang'
+                                : 'Pasang ${selected.length} plugin via agent',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _addCustomDialog({GhRepo? prefill}) async {
@@ -726,6 +919,7 @@ class _PluginScreenState extends State<PluginScreen> {
                   'Terpasang',
                   'Official',
                   'Komunitas',
+                  'Preset',
                 ])
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
@@ -745,7 +939,8 @@ class _PluginScreenState extends State<PluginScreen> {
                     padding: const EdgeInsets.fromLTRB(0, 4, 0, 90),
                     children: [
                       if (showGh) _buildGithubSection(theme),
-                      if (items.isEmpty && !showGh)
+                      if (_filter == 'Preset') _buildPresetSection(theme),
+                      if (items.isEmpty && !showGh && _filter != 'Preset')
                         Padding(
                           padding: const EdgeInsets.all(24),
                           child: Text(
