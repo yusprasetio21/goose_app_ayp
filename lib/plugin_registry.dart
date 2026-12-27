@@ -180,15 +180,15 @@ const List<PluginMeta> kOfficialRegistry = [
   ),
   PluginMeta(
     id: 'brave-search',
-    name: 'Brave Search',
-    description: 'Pencarian web via Brave API. Butuh BRAVE_API_KEY.',
-    author: 'modelcontextprotocol',
+    name: 'Brave Search (resmi)',
+    description:
+        'Pencarian web via server RESMI Brave (aktif). Butuh BRAVE_API_KEY.',
+    author: 'Brave (resmi)',
     type: PluginType.mcpStdio,
     command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-brave-search'],
+    args: ['-y', '@brave/brave-search-mcp-server'],
     env: {'BRAVE_API_KEY': ''},
-    source:
-        'https://github.com/modelcontextprotocol/servers/tree/main/src/brave-search',
+    source: 'https://github.com/brave/brave-search-mcp-server',
     official: false,
     category: 'Web & Pencarian',
   ),
@@ -208,16 +208,23 @@ const List<PluginMeta> kOfficialRegistry = [
   ),
   PluginMeta(
     id: 'github',
-    name: 'GitHub',
+    name: 'GitHub (resmi)',
     description:
-        'Kelola repo GitHub: issue, PR, file, dll. Butuh GITHUB_PERSONAL_ACCESS_TOKEN.',
-    author: 'modelcontextprotocol',
+        'Kelola repo GitHub: issue, PR, file, dll. Server resmi GitHub '
+        '(Go) - butuh Docker di VM + GITHUB_PERSONAL_ACCESS_TOKEN.',
+    author: 'GitHub (resmi)',
     type: PluginType.mcpStdio,
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-github'],
+    command: 'docker',
+    args: [
+      'run',
+      '-i',
+      '--rm',
+      '-e',
+      'GITHUB_PERSONAL_ACCESS_TOKEN',
+      'ghcr.io/github/github-mcp-server',
+    ],
     env: {'GITHUB_PERSONAL_ACCESS_TOKEN': ''},
-    source:
-        'https://github.com/modelcontextprotocol/servers/tree/main/src/github',
+    source: 'https://github.com/github/github-mcp-server',
     official: false,
     category: 'Dev Tools',
   ),
@@ -250,29 +257,30 @@ const List<PluginMeta> kOfficialRegistry = [
   ),
   PluginMeta(
     id: 'postgres',
-    name: 'PostgreSQL',
+    name: 'PostgreSQL (Pro)',
     description:
-        'Query database PostgreSQL (read-only). Butuh connection string.',
-    author: 'modelcontextprotocol',
+        'Postgres MCP Pro: query, analisis, tuning. Pengganti server lama '
+        'yang diarsipkan. Butuh DATABASE_URI.',
+    author: 'crystaldba',
     type: PluginType.mcpStdio,
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-postgres', '<CONNECTION>'],
-    source:
-        'https://github.com/modelcontextprotocol/servers/tree/main/src/postgres',
+    command: 'uvx',
+    args: ['postgres-mcp'],
+    env: {'DATABASE_URI': 'postgresql://user:pass@host:5432/db'},
+    source: 'https://github.com/crystaldba/postgres-mcp',
     official: false,
     category: 'Data',
   ),
   PluginMeta(
-    id: 'puppeteer',
-    name: 'Puppeteer (Browser)',
+    id: 'playwright',
+    name: 'Playwright (Browser)',
     description:
-        'Browser otomatis di VM: navigasi, screenshot, klik elemen, isi form.',
-    author: 'modelcontextprotocol',
+        'Browser otomatis resmi Microsoft: navigasi, screenshot, klik, '
+        'isi form. Pengganti server-puppeteer yang diarsipkan.',
+    author: 'Microsoft (resmi)',
     type: PluginType.mcpStdio,
     command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-puppeteer'],
-    source:
-        'https://github.com/modelcontextprotocol/servers/tree/main/src/puppeteer',
+    args: ['-y', '@playwright/mcp@latest'],
+    source: 'https://github.com/microsoft/playwright-mcp',
     official: false,
     category: 'Web & Pencarian',
   ),
