@@ -1,0 +1,58 @@
+name: Release Desktop (Windows + macOS)
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter config --enable-windows-desktop
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Zip portable build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" `
+            -DestinationPath "dist/GooseAye-windows-portable.zip" -Force
+      - name: Upload to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/GooseAye-windows-portable.zip
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter config --enable-macos-desktop
+      - run: flutter pub get
+      - name: Build macOS (ad-hoc sign fallback)
+        run: |
+          flutter build macos --release || (
+            sed -i '' 's/CODE_SIGN_IDENTITY = "Apple Development"/CODE_SIGN_IDENTITY = "-"/g' macos/Runner.xcodeproj/project.pbxproj &&
+            flutter build macos --release
+          )
+      - name: Create DMG
+        run: |
+          APP=$(ls build/macos/Build/Products/Release/*.app | head -n 1)
+          hdiutil create -volname "Goose Aye" -srcfolder "$APP" \
+            -format UDZO -ov "GooseAye-macos.dmg"
+      - name: Upload to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: GooseAye-macos.dmg
