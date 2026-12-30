@@ -29,6 +29,16 @@ import 'mermaid_viewer.dart' show HtmlPreviewPage;
 const String _kDefaultBg = '0B1220';
 const String _kDefaultAccent = '38BDF8';
 
+/// Palet aksen untuk slide tanpa warna eksplisit (bervariasi per slide).
+const List<String> _kAccentPalette = [
+  '38BDF8',
+  '34D399',
+  'F59E0B',
+  'F472B6',
+  'A78BFA',
+  '22D3EE',
+];
+
 // ---------------------------------------------------------------------------
 // Model
 // ---------------------------------------------------------------------------
@@ -380,7 +390,7 @@ class PptxExporter {
     add('ppt/theme/theme1.xml', _themeXml());
 
     for (var i = 0; i < slides.length; i++) {
-      add('ppt/slides/slide${i + 1}.xml', _slideXml(slides[i]));
+      add('ppt/slides/slide${i + 1}.xml', _slideXml(slides[i], i));
       add(
         'ppt/slides/_rels/slide${i + 1}.xml.rels',
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -395,9 +405,9 @@ class PptxExporter {
     return Uint8List.fromList(bytes);
   }
 
-  static String _slideXml(PptSlide s) {
+  static String _slideXml(PptSlide s, int index) {
     final bg = s.bg ?? _kDefaultBg;
-    final accent = s.accent ?? _kDefaultAccent;
+    final accent = s.accent ?? _kAccentPalette[index % _kAccentPalette.length];
     final light = _isLight(bg);
     final titleColor = light ? '0F172A' : 'FFFFFF';
     final bodyColor = light ? '1E293B' : 'E2E8F0';
@@ -773,7 +783,8 @@ class _SlideDeckPageState extends State<SlideDeckPage> {
       body: PageView.builder(
         controller: _controller,
         itemCount: n,
-        itemBuilder: (context, i) => _SlideView(slide: widget.deck.slides[i]),
+        itemBuilder: (context, i) =>
+            _SlideView(slide: widget.deck.slides[i], index: i),
       ),
       bottomNavigationBar: SafeArea(
         child: Padding(
@@ -814,87 +825,140 @@ class _SlideDeckPageState extends State<SlideDeckPage> {
 }
 
 class _SlideView extends StatelessWidget {
-  const _SlideView({required this.slide});
+  const _SlideView({required this.slide, required this.index});
 
   final PptSlide slide;
+  final int index;
 
   @override
   Widget build(BuildContext context) {
     final bg = deckColor(slide.bg, accent: false);
-    final accent = deckColor(slide.accent, accent: true);
+    final accent = deckColor(
+      slide.accent ?? _kAccentPalette[index % _kAccentPalette.length],
+      accent: true,
+    );
     final light = bg.computeLuminance() > 0.55;
     final titleColor = light ? const Color(0xFF0F172A) : Colors.white;
     final bodyColor = light ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
     final muted = light ? const Color(0xFF475569) : const Color(0xFF94A3B8);
+    final dark = Color.lerp(bg, Colors.black, light ? 0.0 : 0.35)!;
+    final titleSize = slide.title.length > 60 ? 24.0 : 30.0;
 
     return Container(
-      color: bg,
-      padding: const EdgeInsets.fromLTRB(28, 40, 28, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [bg, dark],
+        ),
+      ),
+      child: Stack(
         children: [
-          Container(
-            width: 64,
-            height: 5,
-            decoration: BoxDecoration(
-              color: accent,
-              borderRadius: BorderRadius.circular(3),
-            ),
-          ),
-          const SizedBox(height: 20),
-          if (slide.title.isNotEmpty)
-            Text(
-              slide.title,
-              style: TextStyle(
-                fontSize: 30,
-                height: 1.25,
-                fontWeight: FontWeight.w800,
-                color: titleColor,
+          Positioned(
+            right: -70,
+            top: -70,
+            child: Container(
+              width: 220,
+              height: 220,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: accent.withOpacity(0.14),
               ),
             ),
-          if ((slide.subtitle ?? '').isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(
-              slide.subtitle!,
-              style: TextStyle(fontSize: 16.5, height: 1.5, color: muted),
+          ),
+          Positioned(
+            left: -50,
+            bottom: -60,
+            child: Container(
+              width: 170,
+              height: 170,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: accent.withOpacity(0.08),
+              ),
             ),
-          ],
-          const SizedBox(height: 16),
-          Expanded(
-            child: slide.bullets.isEmpty
-                ? const SizedBox.shrink()
-                : ListView.builder(
-                    padding: EdgeInsets.zero,
-                    itemCount: slide.bullets.length,
-                    itemBuilder: (context, i) => Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            margin: const EdgeInsets.only(top: 9),
-                            decoration: BoxDecoration(
-                              color: accent,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Text(
-                              slide.bullets[i],
-                              style: TextStyle(
-                                fontSize: 19,
-                                height: 1.5,
-                                color: bodyColor,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(28, 40, 28, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 64,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: accent,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                if (slide.title.isNotEmpty)
+                  Text(
+                    slide.title,
+                    style: TextStyle(
+                      fontSize: titleSize,
+                      height: 1.25,
+                      fontWeight: FontWeight.w800,
+                      color: titleColor,
                     ),
                   ),
+                if ((slide.subtitle ?? '').isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    slide.subtitle!,
+                    style: TextStyle(fontSize: 16.5, height: 1.5, color: muted),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Expanded(
+                  child: slide.bullets.isEmpty
+                      ? const SizedBox.shrink()
+                      : ListView.builder(
+                          padding: EdgeInsets.zero,
+                          itemCount: slide.bullets.length,
+                          itemBuilder: (context, i) => Padding(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  margin: const EdgeInsets.only(top: 9),
+                                  decoration: BoxDecoration(
+                                    color: accent,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Text(
+                                    slide.bullets[i],
+                                    style: TextStyle(
+                                      fontSize: 19,
+                                      height: 1.5,
+                                      color: bodyColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    '${index + 1}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: accent.withOpacity(0.8),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
