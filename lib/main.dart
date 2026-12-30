@@ -515,6 +515,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   // Riwayat Sesi, Cari di chat) tampil DI AREA KONTEN (sidebar tetap
   // terlihat). Nilai null = tampilan chat biasa.
   String? _panel;
+  /// Sesi yang baru ditinggalkan lewat Sesi Baru: update telat dari sesi ini
+  /// tidak boleh "mengadopsi" _sessionId yang masih null.
+  String? _staleSessionId;
   String _panelSearch = '';
   String _panelHistoryQuery = '';
   final TextEditingController _panelSearchCtrl = TextEditingController();
@@ -535,16 +538,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     setState(() => _panel = null);
   }
 
+  /// Pastikan prompt studio (Presentasi / UI Replication) masuk ke SESI BARU:
+  /// kalau masih ada sesi aktif / entri chat, reset ke sesi baru dulu.
+  Future<void> _ensureFreshSession() async {
+    if (_sessionId == null && _entries.isEmpty) return;
+    _newChat();
+    await Future<void>.delayed(Duration.zero);
+  }
+
   /// Menu Presentasi / UI Replication: selalu masuk ke SESI CHAT BARU supaya
   /// hasilnya tersimpan di Riwayat Sesi dan bisa dilanjutkan belakangan.
   void _openStudioInNewChat(String name) {
-    final startNew = _sessionId != null ||
-        _entries.isNotEmpty ||
-        _panel == 'ppt' ||
-        _panel == 'uirepl';
-    if (startNew) {
-      _newChat();
-    }
+    // Selalu mulai sesi chat BARU saat masuk Presentasi / UI Replication.
+    // (Kembali ke menu yang sama saat panelnya sudah terbuka = tetap di
+    // sesi baru itu, tidak memaksa reset.)
+    if (_panel == name) return;
+    _newChat();
+    // Jangan biarkan auto-resume (lastSessionId) menarik sesi lama masuk.
+    _settings.lastSessionId = '';
+    unawaited(_settings.save());
     setState(() => _panel = name);
   }
 
@@ -1278,6 +1290,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       // Arsipkan sesi lama agar update telat dari dia tidak bocor ke sini.
       final old = _sessionId;
       if (old != null && old.isNotEmpty) _archivedSessions.add(old);
+      // Sesi lama CLAIM: update telat (teks/tool) dari sesi ini diabaikan
+      // walau _sessionId masih null sesaat setelah reset.
+      _staleSessionId = old;
       _sessionId = null;
       _entries.clear();
       _navTarget = null;
@@ -1286,6 +1301,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _panel = null;
       _status = 'Sesi baru â€” tulis prompt pertama';
     });
+    // Jangan biarkan reconnect/auto-resume menarik sesi lama ke sesi baru.
+    _settings.lastSessionId = '';
+    unawaited(_settings.save());
     _reloadSidebarSessions();
   }
 
@@ -1315,10 +1333,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _scrollToBottom();
   }
 
+  bool _isStaleSession(String sessionId) =>
+      _archivedSessions.contains(sessionId) || sessionId == _staleSessionId;
+
   void _onAgentText(String sessionId, String delta) {
     if (_sessionId == null) {
       // Jangan mengadopsi sesi lama yang sudah ditinggalkan (Sesi baru).
-      if (_archivedSessions.contains(sessionId)) return;
+      if (_isStaleSession(sessionId)) return;
       _sessionId = sessionId;
     }
     if (sessionId != _sessionId) return; // update dari sesi lain, abaikan dulu
@@ -1333,7 +1354,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _onAgentThought(String sessionId, String delta) {
     if (_sessionId == null) {
-      if (_archivedSessions.contains(sessionId)) return;
+      if (_isStaleSession(sessionId)) return;
       _sessionId = sessionId;
     }
     if (sessionId != _sessionId) return;
@@ -1361,7 +1382,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _onToolCall(String sessionId, AcpToolCall call) {
     if (_sessionId == null) {
-      if (_archivedSessions.contains(sessionId)) return;
+      if (_isStaleSession(sessionId)) return;
       _sessionId = sessionId;
     }
     if (sessionId != _sessionId) return;
@@ -2430,6 +2451,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _setStatus('Tunggu dulu, masih ada proses berjalan...');
       return;
     }
+    // Presentasi = sesi chat BARU: jangan kirim ke sesi yang sedang tampil.
+    await _ensureFreshSession();
     // Rakit kerangka deck (tema + variasi layout) untuk konteks prompt.
     final outline = PptOutlineBuilder.fromInput(
       topic: res.topic,
@@ -2538,6 +2561,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _setStatus('Tunggu dulu, masih ada proses berjalan...');
       return;
     }
+    // UI Replication = sesi chat BARU: jangan kirim ke sesi yang sedang tampil.
+    await _ensureFreshSession();
 
     final prompt = uiReplicationPrompt(
       name: res.name,
