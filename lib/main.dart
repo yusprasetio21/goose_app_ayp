@@ -18,6 +18,12 @@ import 'code_highlight.dart';
 import 'content_viewer.dart';
 import 'mermaid_viewer.dart';
 import 'ppt_deck.dart';
+import 'ppt_html.dart';
+import 'ppt_studio.dart';
+import 'ui_repl.dart';
+import 'ui_repl_store.dart';
+import 'ui_repl_studio.dart';
+import 'ppt_themes.dart';
 import 'plugin_registry.dart';
 import 'plugin_screen.dart';
 import 'scheduler_screen.dart';
@@ -26,7 +32,7 @@ import 'settings_store.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  // Kalau ada widget error, tampilkan di layar — jangan layar hitam.
+  // Kalau ada widget error, tampilkan di layar â€” jangan layar hitam.
   ErrorWidget.builder = (details) => Scaffold(
     body: Padding(
       padding: const EdgeInsets.all(16),
@@ -83,7 +89,7 @@ class _GooseMobileAppState extends State<GooseMobileApp> {
           behavior: SnackBarBehavior.floating,
         ),
       ),
-      // Zoom font (Ctrl/Cmd +/-/0) — desktop only. Mobile tidak lewat jalur
+      // Zoom font (Ctrl/Cmd +/-/0) â€” desktop only. Mobile tidak lewat jalur
       // ini, jadi tampilan & perilaku di HP 100% tidak berubah.
       builder: (context, child) {
         if (!kIsWeb && (Platform.isWindows || Platform.isMacOS)) {
@@ -102,7 +108,7 @@ class _GooseMobileAppState extends State<GooseMobileApp> {
 // Entry models for the chat list
 // ---------------------------------------------------------------------------
 
-/// Zoom font via keyboard — desktop only (Windows/macOS).
+/// Zoom font via keyboard â€” desktop only (Windows/macOS).
 /// Ctrl/Cmd + `=`/`+`: perbesar, Ctrl/Cmd + `-`: perkecil, Ctrl/Cmd + `0`: reset.
 /// Skala dipersist di SharedPreferences (key `fontScale`) dan hanya dibaca
 /// lewat jalur desktop, sehingga mobile tidak terpengaruh.
@@ -451,6 +457,17 @@ class _InfoMsg extends _Entry {
 // Chat screen
 // ---------------------------------------------------------------------------
 
+class _SidebarSession {
+  const _SidebarSession({
+    required this.id,
+    required this.title,
+    required this.updatedAt,
+  });
+  final String id;
+  final String title;
+  final int updatedAt;
+}
+
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, required this.settings});
 
@@ -487,6 +504,335 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final List<_Attachment> _attachments = [];
   final FocusNode _inputFocus = FocusNode();
   bool _dragging = false;
+
+  // --- Daftar sesi di sidebar desktop (dari SQLite lokal) ---
+  List<_SidebarSession> _sidebarSessions = const [];
+  String _sidebarQuery = '';
+  final TextEditingController _sidebarSearchCtrl = TextEditingController();
+
+  // --- Panel inline di area konten chat (desktop) -------------------------
+  // Menu sidebar (Plugin, Scheduler, Presentasi, UI Replication, Pengaturan,
+  // Riwayat Sesi, Cari di chat) tampil DI AREA KONTEN (sidebar tetap
+  // terlihat). Nilai null = tampilan chat biasa.
+  String? _panel;
+  String _panelSearch = '';
+  String _panelHistoryQuery = '';
+  final TextEditingController _panelSearchCtrl = TextEditingController();
+  final TextEditingController _panelHistoryCtrl = TextEditingController();
+
+  void _openPanel(String name) {
+    if (_panel == name) {
+      setState(() => _panel = null);
+      return;
+    }
+    setState(() => _panel = name);
+    if (name == 'searchInChat') _inputFocus.unfocus();
+    if (name == 'history' && _isDesktopLayout()) _reloadSidebarSessions();
+  }
+
+  void _closePanel() {
+    if (_panel == null) return;
+    setState(() => _panel = null);
+  }
+
+  /// Menu Presentasi / UI Replication: selalu masuk ke SESI CHAT BARU supaya
+  /// hasilnya tersimpan di Riwayat Sesi dan bisa dilanjutkan belakangan.
+  void _openStudioInNewChat(String name) {
+    final startNew = _sessionId != null ||
+        _entries.isNotEmpty ||
+        _panel == 'ppt' ||
+        _panel == 'uirepl';
+    if (startNew) {
+      _newChat();
+    }
+    setState(() => _panel = name);
+  }
+
+  /// Panel inline untuk layout desktop; null = bukan panel (tampilan chat).
+  Widget? _buildPanel(ThemeData theme) {
+    switch (_panel) {
+      case 'plugin':
+        return PluginScreen(
+          embedded: true,
+          onExit: _closePanel,
+          onInstall: _installPluginFromCatalog,
+          onInstallPreset: _installPreset,
+          extensionTab: _ExtensionSheet(
+            enabled: _extEnabled,
+            onToggle: _toggleExtension,
+          ),
+        );
+      case 'scheduler':
+        return SchedulerScreen(
+          embedded: true,
+          onExit: _closePanel,
+          onCommand: _runVmCommand,
+          onCommandWithResult: _runVmCommandWithResult,
+        );
+      case 'settings':
+        return SettingsScreen(
+          embedded: true,
+          onExit: () {
+            _closePanel();
+            _reconnect();
+          },
+          settings: _settings,
+          discoverModels: _discoverModels,
+          onApplyModel: _applyModel,
+        );
+      case 'ppt':
+        return PptStudioPage(
+          embedded: true,
+          onExit: _closePanel,
+          onResult: _handlePresentationResult,
+        );
+      case 'uirepl':
+        return UiReplStudioPage(
+          embedded: true,
+          onExit: _closePanel,
+          onResult: _handleUiReplResult,
+        );
+      case 'history':
+        return _buildHistoryPanel(theme);
+      case 'searchInChat':
+        return _buildChatSearchPanel(theme);
+      default:
+        return null;
+    }
+  }
+
+  /// Panel Cari di chat ini (inline di area konten chat).
+  Widget _buildChatSearchPanel(ThemeData theme) {
+    final q = _panelSearch.trim().toLowerCase();
+    final hits = <int>[];
+    if (q.isNotEmpty) {
+      for (var i = 0; i < _entries.length; i++) {
+        if (_entryText(_entries[i]).toLowerCase().contains(q)) {
+          hits.add(i);
+        }
+      }
+    }
+    return Material(
+      color: theme.colorScheme.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Cari di chat ini',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Tutup panel',
+                  onPressed: _closePanel,
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                ),
+              ],
+            ),
+          ),
+          Divider(
+            height: 1,
+            color: theme.colorScheme.outlineVariant.withOpacity(0.35),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            child: TextField(
+              controller: _panelSearchCtrl,
+              autofocus: true,
+              decoration: InputDecoration(
+                hintText: 'Cari di chat ini...',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              onChanged: (v) => setState(() => _panelSearch = v),
+            ),
+          ),
+          if (q.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Ketik kata kunci untuk mencari di '
+                  '${_entries.length} pesan yang dimuat.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            )
+          else if (hits.isEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('Tidak ada hasil di chat ini.'),
+              ),
+            )
+          else ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '${hits.length} hasil:',
+                  style: theme.textTheme.labelSmall,
+                ),
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                children: [
+                  for (final i in hits)
+                    ListTile(
+                      dense: true,
+                      leading: Icon(Icons.info_outline, size: 18),
+                      title: Text(
+                        _entryText(_entries[i]),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      onTap: () {
+                        _closePanel();
+                        _jumpToIndexApprox(i);
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Panel Riwayat Sesi (inline di area konten chat).
+  Widget _buildHistoryPanel(ThemeData theme) {
+    final q = _panelHistoryQuery.trim().toLowerCase();
+    final sessions = _sidebarSessions
+        .where(
+          (s) =>
+              q.isEmpty ||
+              s.title.toLowerCase().contains(q) ||
+              s.id.toLowerCase().contains(q),
+        )
+        .toList();
+    return Material(
+      color: theme.colorScheme.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Riwayat Sesi',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _reloadSidebarSessions,
+                  child: const Text('Muat ulang'),
+                ),
+                IconButton(
+                  tooltip: 'Tutup panel',
+                  onPressed: _closePanel,
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                ),
+              ],
+            ),
+          ),
+          Divider(
+            height: 1,
+            color: theme.colorScheme.outlineVariant.withOpacity(0.35),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            child: TextField(
+              controller: _panelHistoryCtrl,
+              decoration: InputDecoration(
+                hintText: 'Cari chat...',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              onChanged: (v) => setState(() => _panelHistoryQuery = v),
+            ),
+          ),
+          Expanded(
+            child: sessions.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(
+                      q.isEmpty
+                          ? 'Belum ada sesi. Mulai chat baru dari menu.'
+                          : 'Sesi tidak ditemukan.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
+                    children: [
+                      for (final s in sessions)
+                        ListTile(
+                          dense: true,
+                          leading: Icon(
+                            Icons.chat_bubble_outline_rounded,
+                            size: 18,
+                            color: _sessionId == s.id
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.onSurfaceVariant,
+                          ),
+                          title: Text(
+                            s.title.isEmpty ? s.id : s.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: _sessionId == s.id
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color: _sessionId == s.id
+                                  ? theme.colorScheme.primary
+                                  : theme.colorScheme.onSurface,
+                            ),
+                          ),
+                          subtitle: Text(
+                            s.id,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          onTap: () {
+                            _closePanel();
+                            _openSidebarSession(s);
+                          },
+                        ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   void didChangeMetrics() {
@@ -535,7 +881,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (mounted) {
         setState(() {
           _status =
-              'Terputus — tarik ke bawah / tekan ikon untuk sambung ulang';
+              'Terputus â€” tarik ke bawah / tekan ikon untuk sambung ulang';
         });
       }
     };
@@ -545,6 +891,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     // -> layar hitam tanpa crash. Selalu tunda sampai frame pertama selesai.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _connectAndResume();
+      _reloadSidebarSessions();
     });
   }
 
@@ -557,6 +904,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _input.dispose();
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
+    _sidebarSearchCtrl.dispose();
+    _panelSearchCtrl.dispose();
+    _panelHistoryCtrl.dispose();
     _client.disconnect();
     super.dispose();
   }
@@ -865,7 +1215,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _connectAndResume() async {
     if (_settings.serverUrl.trim().isEmpty) {
-      _setStatus('Server belum diatur — buka ⚙ untuk mengisi host/token');
+      _setStatus('Server belum diatur â€” buka âš™ untuk mengisi host/token');
       await _openSettings();
       return;
     }
@@ -882,7 +1232,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (_client.supportsLoadSession) caps.add('resume');
       if (_client.supportsSessionList) caps.add('riwayat');
       _setStatus(
-        'Terhubung ✓  ${caps.isNotEmpty ? "[${caps.join(", ")}]" : ""}',
+        'Terhubung âœ“  ${caps.isNotEmpty ? "[${caps.join(", ")}]" : ""}',
       );
 
       final last = _settings.lastSessionId;
@@ -900,7 +1250,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             }
             setState(() => _sessionId = last);
             _jumpToLatestInstant();
-            _setStatus('Terhubung ✓ — sesi terakhir dimuat');
+            _setStatus('Terhubung âœ“ â€” sesi terakhir dimuat');
           } catch (_) {
             // session may no longer exist; start fresh
           }
@@ -932,8 +1282,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _entries.clear();
       _navTarget = null;
       _showJumpToBottom = false;
-      _status = 'Sesi baru — tulis prompt pertama';
+      // Panel inline (studio/riwayat/dll) ditutup saat memulai sesi baru.
+      _panel = null;
+      _status = 'Sesi baru â€” tulis prompt pertama';
     });
+    _reloadSidebarSessions();
   }
 
   // --- Throttle streaming: delta token dibuffer, UI refresh maksimal ~16x/dtk.
@@ -1159,7 +1512,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           }
         }
         await _persistEntries(); // simpan hasil turn ke DB lokal
+        _reloadSidebarSessions();
         _setStatus('Turn selesai ($stop)');
+        // Simpan hasil UI Replication (blok html non-deck) ke riwayat studio.
+        await _saveUiReplIfAny();
         error = null;
         break;
       } on AcpException catch (e) {
@@ -1173,7 +1529,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     if (error != null) {
       _setStatus(error, isError: true);
-      _entries.add(_InfoMsg('⚠ $error', isError: true));
+      _entries.add(_InfoMsg('âš  $error', isError: true));
       if (mounted) {
         setState(() {
           _attachments.insertAll(0, pending);
@@ -1489,7 +1845,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   // --- Extension picker (top-bar) -------------------------------------------
 
-  /// Toggle dikirim sebagai prompt ke agent — eksekusinya lewat extension
+  /// Toggle dikirim sebagai prompt ke agent â€” eksekusinya lewat extension
   /// bawaan "Extension Manager" (default aktif), sehingga berlaku untuk
   /// sesi berjalan tanpa restart. Jejaknya transparan di chat.
   Future<void> _toggleExtension(_ExtInfo ext, bool on) async {
@@ -1606,6 +1962,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ]);
       await _persistEntries();
       _setStatus('Turn selesai');
+      await _saveUiReplIfAny();
       for (final e in _entries.reversed) {
         if (e is _AssistantMsg && e.text.trim().isNotEmpty) {
           result = e.text;
@@ -1620,59 +1977,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return result;
   }
 
-  // --- Fase 2: instal plugin dari katalog via agent (di chat) -----------
-
-  Future<void> _newPresentation() async {
-    final topic = await showDialog<String>(
-      context: context,
-      builder: (ctx) {
-        final ctrl = TextEditingController();
-        return AlertDialog(
-          title: const Text('Buat Presentasi'),
-          content: TextField(
-            controller: ctrl,
-            autofocus: true,
-            minLines: 1,
-            maxLines: 3,
-            decoration: const InputDecoration(
-              hintText: 'Topik presentasi, mis: Rencana Bisnis 2026',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Batal'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-              child: const Text('Buat'),
-            ),
-          ],
-        );
-      },
-    );
-    if (topic == null || topic.isEmpty || !mounted) return;
-    Navigator.popUntil(context, (r) => r.isFirst);
-    if (_busy || _connecting) {
-      _setStatus('Tunggu dulu, masih ada proses berjalan...');
-      return;
-    }
-    _input.text = _presentationPrompt(topic);
-    await _send();
-  }
-
-  String _presentationPrompt(String topic) {
-    return 'Buat presentasi "$topic". WAJIB pakai fitur slide Goose Aye: '
-        'balas HANYA satu blok kode ```html yang diawali komentar '
-        '<!-- goose-aye:deck title="Judul" --> lalu 8-12 slide, masing-masing '
-        '<section class="slide"> berisi <h1> judul singkat (maks 8 kata) dan '
-        '<ul><li> poin (4-6 poin, tiap poin maks 12 kata). Boleh tambah '
-        'data-bg="#0B1220" data-accent="#38BDF8" untuk warna slide. '
-        'JANGAN jalankan Python/script di VM, JANGAN buat file .pptx, JANGAN '
-        'pakai library eksternal - dek dirender langsung oleh aplikasi Goose '
-        'Aye dan bisa di-export ke PPT/Google Slides dari aplikasi.';
-  }
 
   Future<void> _installPluginFromCatalog(
     PluginMeta meta,
@@ -1867,7 +2171,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     if (error != null) {
       _setStatus(error, isError: true);
-      _entries.add(_InfoMsg('⚠ $error', isError: true));
+      _entries.add(_InfoMsg('âš  $error', isError: true));
     }
     if (mounted) setState(() => _busy = false);
     _scrollToBottom(force: true);
@@ -2107,6 +2411,218 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
     });
   }
+
+  // --- Fase 2: instal plugin dari katalog via agent (di chat) -----------
+
+  Future<void> _newPresentation() async {
+    final res = await Navigator.of(context).push<PptStudioResult>(
+      MaterialPageRoute(builder: (_) => const PptStudioPage()),
+    );
+    if (res == null || !mounted) return;
+    await _handlePresentationResult(res);
+  }
+
+  /// Hasil dari studio Presentasi (panel inline desktop maupun halaman push).
+  Future<void> _handlePresentationResult(PptStudioResult res) async {
+    if (!mounted) return;
+    _closePanel();
+    if (_busy || _connecting) {
+      _setStatus('Tunggu dulu, masih ada proses berjalan...');
+      return;
+    }
+    // Rakit kerangka deck (tema + variasi layout) untuk konteks prompt.
+    final outline = PptOutlineBuilder.fromInput(
+      topic: res.topic,
+      theme: res.theme,
+      notes: res.notes,
+    );
+    final lines = _presentationPrompt(
+      res.topic,
+      res.theme,
+      res.slideCount,
+      res.images,
+      outline,
+      replicateUi: res.replicateUi,
+    );
+
+    // Kirim gambar contoh layout bila ada (terlampir ke prompt).
+    setState(() {
+      for (final im in res.images) {
+        _attachments.add(
+          _Attachment(
+            name: im.name,
+            path: im.name,
+            mime: im.mime,
+            bytes: im.bytes,
+            isImage: true,
+          ),
+        );
+      }
+    });
+    _input.text = lines;
+    await _send();
+  }
+
+  /// Simpan hasil UI Replication (blok html non-deck dari jawaban terakhir)
+  /// ke riwayat lokal supaya bisa dibuka lagi dari studio.
+  Future<void> _saveUiReplIfAny() async {
+    try {
+      final fence = '```';
+      final re = RegExp(
+        fence + r'html\s*\n([\s\S]*?)' + fence,
+        caseSensitive: false,
+      );
+      String? html;
+      for (final e in _entries.reversed) {
+        if (e is _AssistantMsg && e.text.contains(fence + 'html')) {
+          final m = re.firstMatch(e.text);
+          final code = (m?.group(1) ?? '').trim();
+          if (code.isNotEmpty && !PptDeckParser.looksLikeDeck(code)) {
+            html = code;
+          }
+          break;
+        }
+      }
+      if (html == null) return;
+      final title = RegExp(
+        r'<title[^>]*>([\s\S]*?)</title>',
+        caseSensitive: false,
+      ).firstMatch(html)?.group(1)?.trim();
+      final h1 = RegExp(
+        r'<h1[^>]*>([\s\S]*?)</h1>',
+        caseSensitive: false,
+      ).firstMatch(html)?.group(1)?.trim();
+      final name = (title != null && title.isNotEmpty)
+          ? title
+          : (h1 != null && h1.isNotEmpty ? h1 : 'UI Replication');
+      if (name.trim().isEmpty) return;
+      await UiReplStore.add(
+        UiReplHistoryItem(
+          name: name.trim(),
+          html: html,
+          createdAt: DateTime.now(),
+        ),
+      );
+    } catch (_) {}
+  }
+  /// Fitur UI Replication: ubah screenshot / deskripsi UI menjadi satu file
+  /// HTML mandiri yang bisa langsung dipratinjau di chat (kartu Preview Web).
+  Future<void> _newUiReplication() async {
+    final res = await Navigator.of(context).push<UiReplResult>(
+      MaterialPageRoute(builder: (_) => const UiReplStudioPage()),
+    );
+    if (res == null || !mounted) return;
+    await _handleUiReplResult(res);
+  }
+
+  /// Hasil dari studio UI Replication (panel inline desktop / halaman push).
+  Future<void> _handleUiReplResult(UiReplResult res) async {
+    if (!mounted) return;
+    _closePanel();
+
+    // Dari riwayat: tampilkan langsung HTML tersimpan di chat.
+    if (res.output.startsWith('history:')) {
+      final html = res.output.substring('history:'.length);
+      if (html.trim().isEmpty) return;
+      const fence = '```';
+      setState(() {
+        _entries.add(_UserMsg('UI Replication: ${res.name}'));
+        _entries.add(_AssistantMsg('$fence' 'html\n$html\n$fence'));
+      });
+      await _persistEntries();
+      _scrollToBottom(force: true);
+      return;
+    }
+
+    if (_busy || _connecting) {
+      _setStatus('Tunggu dulu, masih ada proses berjalan...');
+      return;
+    }
+
+    final prompt = uiReplicationPrompt(
+      name: res.name,
+      description: res.description,
+      framework: res.framework,
+      device: res.device,
+      imageCount: res.images.length,
+      includeJs: res.includeJs,
+    );
+
+    // Lampirkan screenshot referensi ke prompt.
+    setState(() {
+      for (final im in res.images) {
+        _attachments.add(
+          _Attachment(
+            name: im.name,
+            path: im.name,
+            mime: im.mime,
+            bytes: im.bytes,
+            isImage: true,
+          ),
+        );
+      }
+    });
+    _input.text = prompt;
+    await _send();
+  }
+
+  /// Prompt presentasi: menyebut tema, jumlah slide, gaya visual, dan
+  /// melampirkan contoh layout (gambar) agar Goose meniru nuansanya.
+  String _presentationPrompt(
+    String topic,
+    PptTheme theme,
+    int slideCount,
+    List<PptStudioImage> images,
+    PptOutline outline, {
+    bool replicateUi = false,
+  }) {
+    final b = StringBuffer();
+    b.writeln(
+      'Buat presentasi "$topic" (sekitar $slideCount slide). '
+      'Gaya visual: tema "${theme.name}" (${theme.tagline}); '
+      'warna latar #${theme.bg}, aksen #${theme.accent} dan #${theme.accent2}, '
+      'teks #${theme.text}. Font judul ${theme.display}, isi ${theme.body}. '
+      'Motif latar: ${theme.pattern}.',
+    );
+    b.writeln(
+      'WAJIB pakai fitur slide Goose Aye: balas HANYA satu blok kode ```html '
+      'yang diawali komentar '
+      '<!-- goose-aye:deck title="Judul" theme="${theme.id}" --> '
+      'lalu <section class="slide" data-kind="cover"> ... </section> '
+      'berisi <h1> + <ul><li>. Variasikan layout: cover hero di awal, '
+      'section di tengah, content 4-5 poin, penutup "Terima Kasih". '
+      'Boleh pakai data-bg / data-accent untuk variasi warna tiap slide. '
+      'JANGAN jalankan Python/script di VM, JANGAN buat file .pptx, JANGAN '
+      'pakai library eksternal - dek dirender langsung oleh aplikasi Goose '
+      'Aye dan bisa di-export ke PPT/Google Slides dari aplikasi.',
+    );
+    if (replicateUi) {
+      b.writeln(
+        'MODE UI REPLICATION: slide harus mereplikasi tampilan UI dari '
+        'gambar/screenshot referensi yang dilampirkan - tiru layout, warna, '
+        'komponen (tombol, kartu, navbar), tipografi, dan spacing-nya '
+        'sedekat mungkin. Boleh menambahkan blok HTML/CSS kecil (inline '
+        'style) di dalam slide untuk meniru elemen UI. '
+        'Jika tidak ada screenshot, buat replikasi UI untuk "$topic".',
+      );
+    }
+    if (images.isNotEmpty) {
+      b.writeln(
+        'Perhatikan ${images.length} foto layout/contoh yang dilampirkan: '
+        'tiru nuansa tata letak, hierarki teks, dan warna utamanya.',
+      );
+    }
+    if (outline.slides.length > 2) {
+      b.writeln('');
+      b.writeln('Kerangka ide (boleh dikembangkan):');
+      for (final s in outline.slides) {
+        final bl = s.bullets.isEmpty ? '' : ' - ${s.bullets.join('; ')}';
+        b.writeln('- ${s.title}$bl');
+      }
+    }
+    return b.toString();
+  }
+
 
   Future<void> _openSessions() async {
     if (!_client.isConnected) {
@@ -2408,9 +2924,46 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// Buka katalog plugin (tab Extension memakai daftar extension bawaan).
+  Future<void> _openPluginCatalog() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PluginScreen(
+          onInstall: _installPluginFromCatalog,
+          onInstallPreset: _installPreset,
+          extensionTab: _ExtensionSheet(
+            enabled: _extEnabled,
+            onToggle: _toggleExtension,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Buka pengelola job terjadwal (goose schedule).
+  Future<void> _openScheduler() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SchedulerScreen(
+          onCommand: _runVmCommand,
+          onCommandWithResult: _runVmCommandWithResult,
+        ),
+      ),
+    );
+  }
   // ---------------------------------------------------------------------------
   // UI
   // ---------------------------------------------------------------------------
+
+
+  // ---------------------------------------------------------------------------
+  // UI
+  // ---------------------------------------------------------------------------
+
+  /// True di Windows/macOS/Linux (bukan web, bukan Android/iOS).
+  /// Dipakai untuk memilih layout desktop (sidebar + area chat) vs mobile.
+  bool _isDesktopLayout() =>
+      !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
 
   Color _statusColor() {
     if (_client.isConnected) return const Color(0xFF7EE081);
@@ -2418,9 +2971,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return Colors.redAccent;
   }
 
+  /// Label status singkat ala topbar desktop: hidup / menyambung / terputus.
+  String _statusLabel() {
+    if (_client.isConnected) return 'hidup';
+    if (_connecting) return 'menyambung...';
+    return 'terputus';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    if (_isDesktopLayout()) {
+      return _buildDesktopScaffold(theme);
+    }
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 12,
@@ -2459,43 +3022,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           ),
           IconButton(
             tooltip: 'Plugin (katalog)',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => PluginScreen(
-                    onInstall: _installPluginFromCatalog,
-                    onInstallPreset: _installPreset,
-                    extensionTab: _ExtensionSheet(
-                      enabled: _extEnabled,
-                      onToggle: _toggleExtension,
-                    ),
-                  ),
-                ),
-              );
-            },
+            onPressed: _openPluginCatalog,
             icon: const Icon(Icons.widgets_outlined),
           ),
           IconButton(
             tooltip: 'Scheduler (job terjadwal)',
-            onPressed: () {
-              showQuickScheduleSheet(
-                context,
-                suggestedName: _sessionId == null
-                    ? null
-                    : 'chat-${_sessionId!.hashCode.abs() % 10000}',
-                onCommand: _runVmCommand,
-                onOpenManager: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => SchedulerScreen(
-                        onCommand: _runVmCommand,
-                        onCommandWithResult: _runVmCommandWithResult,
-                      ),
-                    ),
-                  );
-                },
-              );
-            },
+            onPressed: _openScheduler,
             icon: const Icon(Icons.schedule_outlined),
           ),
           IconButton(
@@ -2510,6 +3042,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               if (v == 'hist') _openSessions();
               if (v == 'set') _openSettings();
               if (v == 'ppt') _newPresentation();
+              if (v == 'uirepl') _newUiReplication();
               if (v == 'cari') _searchInChat();
             },
             itemBuilder: (ctx) => const [
@@ -2520,6 +3053,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     Icon(Icons.slideshow_outlined, size: 20),
                     SizedBox(width: 12),
                     Text('Buat Presentasi'),
+                  ],
+                ),
+              ),              PopupMenuItem(
+                value: 'uirepl',
+                child: Row(
+                  children: [
+                    Icon(Icons.web_asset_outlined, size: 20),
+                    SizedBox(width: 12),
+                    Text('UI Replication'),
                   ],
                 ),
               ),
@@ -2557,196 +3099,811 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           ),
         ],
       ),
-      body: DropTarget(
-        onDragDone: (details) {
-          setState(() => _dragging = false);
-          _addDroppedFiles(details.files);
-        },
-        onDragEntered: (_) => setState(() => _dragging = true),
-        onDragExited: (_) => setState(() => _dragging = false),
-        child: Column(
-          children: [
-            // Status bar: info hilang sendiri, error/terputus tetap tampil,
-            // dan bisa diketuk untuk menutup manual.
-            AnimatedSize(
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topCenter,
-              child: (_statusVisible || _statusIsError)
-                  ? GestureDetector(
-                      onTap: () => setState(() => _statusVisible = false),
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.surfaceContainerHighest
-                              .withOpacity(0.45),
-                          border: Border(
-                            bottom: BorderSide(
-                              color: theme.colorScheme.outlineVariant
-                                  .withOpacity(0.35),
-                            ),
+      body: _buildBodyContent(theme),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Layout DESKTOP: sidebar kiri (ala VS Code) + area chat di kanan.
+  // Tampilan mobile tidak berubah sama sekali (keluar di atas lewat
+  // early-return sebelum Scaffold mobile dibangun).
+  // ---------------------------------------------------------------------------
+
+  Widget _buildDesktopScaffold(ThemeData theme) {
+    return Scaffold(
+      body: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildDesktopSidebar(theme),
+          Expanded(
+            child: Column(
+              children: [
+                _buildDesktopTopBar(theme),
+                Expanded(child: _buildBodyContent(theme)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopTopBar(ThemeData theme) {
+    final canBack = _sessionId != null || _entries.isNotEmpty;
+    return Container(
+      height: 52,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        border: Border(
+          bottom: BorderSide(
+            color: theme.colorScheme.outlineVariant.withOpacity(0.35),
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: _panel != null
+                ? 'Tutup panel'
+                : 'Kembali (sesi baru)',
+            onPressed: _panel != null
+                ? _closePanel
+                : (canBack ? _newChat : null),
+            icon: Icon(
+              _panel != null
+                  ? Icons.close_rounded
+                  : Icons.arrow_back_rounded,
+              size: 20,
+            ),
+            visualDensity: VisualDensity.compact,
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              _panelTitle() ??
+                  (_sessionId == null
+                      ? 'Goose Aye'
+                      : (_entries.isNotEmpty &&
+                        _entries.first is _UserMsg &&
+                        (_entries.first as _UserMsg).text.isNotEmpty)
+                  ? (_entries.first as _UserMsg).text
+                  : 'Goose Aye'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest.withOpacity(
+                0.55,
+              ),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: theme.colorScheme.outlineVariant.withOpacity(0.35),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: _statusColor(),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  _statusLabel(),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Judul panel yang sedang terbuka (null = tampilan chat biasa).
+  String? _panelTitle() {
+    switch (_panel) {
+      case 'plugin':
+        return 'Plugin';
+      case 'scheduler':
+        return 'Scheduler';
+      case 'settings':
+        return 'Pengaturan';
+      case 'ppt':
+        return 'Buat Presentasi';
+      case 'uirepl':
+        return 'UI Replication';
+      case 'history':
+        return 'Riwayat Sesi';
+      case 'searchInChat':
+        return 'Cari di chat ini';
+      default:
+        return null;
+    }
+  }
+
+  Widget _buildDesktopSidebar(ThemeData theme) {
+    return Container(
+      width: 264,
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLowest,
+        border: Border(
+          right: BorderSide(
+            color: theme.colorScheme.outlineVariant.withOpacity(0.55),
+          ),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 14, 10, 12),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primaryContainer.withOpacity(0.6),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Center(
+                    child: Text('ðŸª¿', style: TextStyle(fontSize: 18)),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Goose Aye',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.2,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _desktopSidebarButton(
+                  theme,
+                  icon: Icons.add_comment_outlined,
+                  label: 'Sesi Baru',
+                  onTap: _newChat,
+                ),
+                _desktopSidebarButton(
+                  theme,
+                  icon: Icons.widgets_outlined,
+                  label: 'Plugin',
+                  onTap: () => _openPanel('plugin'),
+                  active: _panel == 'plugin',
+                ),
+                _desktopSidebarButton(
+                  theme,
+                  icon: Icons.schedule_outlined,
+                  label: 'Scheduler',
+                  onTap: () => _openPanel('scheduler'),
+                  active: _panel == 'scheduler',
+                ),
+                _desktopSidebarButton(
+                  theme,
+                  icon: Icons.slideshow_outlined,
+                  label: 'Presentasi',
+                  onTap: () => _openStudioInNewChat('ppt'),
+                  active: _panel == 'ppt',
+                ),
+                _desktopSidebarButton(
+                  theme,
+                  icon: Icons.web_asset_outlined,
+                  label: 'UI Replication',
+                  onTap: () => _openStudioInNewChat('uirepl'),
+                  active: _panel == 'uirepl',
+                ),
+                _desktopSidebarButton(
+                  theme,
+                  icon: Icons.settings_outlined,
+                  label: 'Pengaturan',
+                  onTap: () => _openPanel('settings'),
+                  active: _panel == 'settings',
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(2, 4, 2, 6),
+                  child: TextField(
+                    controller: _sidebarSearchCtrl,
+                    style: theme.textTheme.bodySmall,
+                    decoration: InputDecoration(
+                      hintText: 'Cari sesi...',
+                      hintStyle: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      prefixIcon: const Icon(Icons.search, size: 16),
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 8,
+                      ),
+                      filled: true,
+                      fillColor: theme.colorScheme.surfaceContainerHighest
+                          .withOpacity(0.35),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                    onChanged: (v) => setState(() => _sidebarQuery = v),
+                  ),
+                ),
+                _desktopSidebarButton(
+                  theme,
+                  icon: Icons.history,
+                  label: 'Riwayat Sesi',
+                  onTap: () => _openPanel('history'),
+                  active: _panel == 'history',
+                ),
+                _desktopSidebarButton(
+                  theme,
+                  icon: Icons.search,
+                  label: 'Cari di chat ini',
+                  onTap: () => _openPanel('searchInChat'),
+                  active: _panel == 'searchInChat',
+                ),
+              ],
+            ),
+          ),
+          // Daftar sesi: HARI INI / LAMA (di bawah menu).
+          Expanded(child: _buildDesktopSessionList(theme)),
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 9, 14, 11),
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(
+                  color: theme.colorScheme.outlineVariant.withOpacity(0.35),
+                ),
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: _statusColor(),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _statusLabel(),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Sambung ulang',
+                  onPressed: _connecting ? null : _reconnect,
+                  icon: const Icon(Icons.sync, size: 16),
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 26,
+                    minHeight: 26,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Sidebar desktop: daftar sesi dari SQLite lokal, dikelompokkan
+  // HARI INI / LAMA - struktur rapih ke bawah ala VS Code Explorer.
+  // -------------------------------------------------------------------------
+  /// Parse updatedAt dari server (ISO-8601) atau DB (millis) -> millis.
+  int _parseUpdatedAt(Object? v) {
+    if (v is int) return v;
+    final s = (v ?? '').toString();
+    final n = int.tryParse(s);
+    if (n != null) return n;
+    final dt = DateTime.tryParse(s);
+    return dt?.millisecondsSinceEpoch ?? 0;
+  }
+
+  Future<void> _reloadSidebarSessions() async {
+    if (!_isDesktopLayout()) return;
+    // 1) Server: semua sesi (hari ini + lama) kalau capability ada.
+    List<_SidebarSession> items = const [];
+    if (_client.isConnected && _client.supportsSessionList) {
+      try {
+        final remote = await _client
+            .listSessions(cwd: _settings.cwd)
+            .timeout(const Duration(seconds: 20));
+        items = remote
+            .map(
+              (s) => _SidebarSession(
+                id: s.sessionId,
+                title: s.title ?? '',
+                updatedAt: _parseUpdatedAt(s.updatedAt),
+              ),
+            )
+            .where((s) => s.id.isNotEmpty)
+            .toList();
+      } catch (_) {
+        items = const [];
+      }
+    }
+    // 2) Fallback / pelengkap: DB lokal (SQLite).
+    if (items.isEmpty) {
+      try {
+        final rows = await ChatStore.listSessions();
+        items = rows
+            .map(
+              (r) => _SidebarSession(
+                id: (r['session_id'] ?? '').toString(),
+                title: (r['title'] ?? '').toString(),
+                updatedAt: _parseUpdatedAt(r['updated_at']),
+              ),
+            )
+            .where((s) => s.id.isNotEmpty)
+            .toList();
+      } catch (_) {}
+    }
+    items.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    if (!mounted) return;
+    setState(() => _sidebarSessions = items);
+  }
+
+  Widget _buildDesktopSessionList(ThemeData theme) {
+    final q = _sidebarQuery.trim().toLowerCase();
+    final all = _sidebarSessions
+        .where(
+          (s) =>
+              q.isEmpty ||
+              s.title.toLowerCase().contains(q) ||
+              s.id.toLowerCase().contains(q),
+        )
+        .toList();
+    if (all.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
+        child: Text(
+          q.isEmpty
+              ? 'Belum ada sesi. Tulis prompt pertama untuk mulai.'
+              : 'Sesi tidak ditemukan.',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    }
+
+    // Kelompok: HARI INI (updated_at >= awal hari ini) / LAMA.
+    final now = DateTime.now();
+    final todayStart = DateTime(
+      now.year,
+      now.month,
+      now.day,
+    ).millisecondsSinceEpoch;
+    final today = <_SidebarSession>[];
+    final older = <_SidebarSession>[];
+    for (final s in all) {
+      (s.updatedAt >= todayStart ? today : older).add(s);
+    }
+
+    final children = <Widget>[];
+    void addGroup(String label, List<_SidebarSession> items) {
+      if (items.isEmpty) return;
+      children.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 8, 0, 4),
+          child: Row(
+            children: [
+              Icon(
+                Icons.expand_more,
+                size: 14,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 2),
+              Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  letterSpacing: 0.6,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '${items.length}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      for (final s in items) {
+        final active = _sessionId == s.id;
+        children.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 2),
+            child: Material(
+              color: active
+                  ? theme.colorScheme.primaryContainer.withOpacity(0.35)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => _openSidebarSession(s),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 7,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.chat_bubble_outline_rounded,
+                        size: 14,
+                        color: active
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          s.title.isEmpty ? s.id : s.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: active
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: active
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.onSurface,
                           ),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                _status,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Icon(
-                              Icons.close_rounded,
-                              size: 14,
-                              color: theme.colorScheme.onSurfaceVariant
-                                  .withOpacity(0.6),
-                            ),
-                          ],
                         ),
                       ),
-                    )
-                  : const SizedBox(width: double.infinity, height: 0),
+                    ],
+                  ),
+                ),
+              ),
             ),
-            Expanded(
-              child: _entries.isEmpty
-                  ? _buildEmptyState(theme)
-                  // Keyboard otomatis disembunyikan saat chat digeser (drag) pakai jari.
-                  : Stack(
-                      children: [
-                        NotificationListener<ScrollUpdateNotification>(
-                          onNotification: (notification) {
-                            if (notification.dragDetails != null) {
-                              FocusManager.instance.primaryFocus?.unfocus();
-                            }
-                            return false;
-                          },
-                          child: _SmoothWheel(
-                            controller: _scroll,
-                            child: ListView.builder(
-                              // Perf: pre-build sebelum viewport; keepAlive otomatis mati
-                              cacheExtent: 600,
-                              addAutomaticKeepAlives: false,
-                              controller: _scroll,
-                              padding: const EdgeInsets.fromLTRB(
-                                12,
-                                14,
-                                12,
-                                10,
-                              ),
-                              itemCount:
-                                  _entries.length +
-                                  ((_hasMoreHistory || _loadingOlder) ? 1 : 0),
-                              itemBuilder: (context, i) {
-                                if ((_hasMoreHistory || _loadingOlder) &&
-                                    i == 0) {
-                                  return _buildOlderIndicator();
-                                }
-                                final e =
-                                    _entries[(_hasMoreHistory || _loadingOlder)
-                                        ? i - 1
-                                        : i];
-                                final w = _buildEntry(e);
-                                // Key utk navigator pertanyaan (pill di atas).
-                                if (e is _UserMsg) {
-                                  return KeyedSubtree(
-                                    key: GlobalObjectKey(e),
-                                    child: w,
-                                  );
-                                }
-                                return w;
-                              },
-                            ),
-                          ),
-                        ),
-                        // Navigator kecil: judul pertanyaan yang sedang dilewati.
-                        if (_navTarget != null)
-                          Positioned(
-                            top: 6,
-                            left: 14,
-                            right: 76,
-                            child: _buildQuestionNavigator(theme),
-                          ),
-                        // Tombol lompat ke pesan terbaru.
-                        Positioned(
-                          right: 14,
-                          bottom: 12,
-                          child: IgnorePointer(
-                            ignoring: !_showJumpToBottom,
-                            child: AnimatedScale(
-                              scale: _showJumpToBottom ? 1 : 0,
-                              duration: const Duration(milliseconds: 180),
-                              curve: Curves.easeOutBack,
-                              alignment: Alignment.bottomRight,
-                              child: AnimatedOpacity(
-                                opacity: _showJumpToBottom ? 1 : 0,
-                                duration: const Duration(milliseconds: 180),
-                                child: FloatingActionButton.small(
-                                  heroTag: 'jumpToBottom',
-                                  tooltip: 'Ke pesan terbaru',
-                                  onPressed: _showJumpToBottom
-                                      ? _jumpToBottom
-                                      : null,
-                                  child: const Icon(
-                                    Icons.keyboard_arrow_down_rounded,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (_dragging)
-                          Positioned.fill(
-                            child: Container(
-                              color: theme.colorScheme.primary.withOpacity(
-                                0.12,
-                              ),
-                              alignment: Alignment.center,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 22,
-                                  vertical: 16,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: theme.colorScheme.surface.withOpacity(
-                                    0.95,
-                                  ),
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(
-                                    color: theme.colorScheme.primary,
-                                    width: 2,
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.download_rounded,
-                                      color: theme.colorScheme.primary,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Flexible(
-                                      child: Text(
-                                        'Lepaskan file di sini untuk dilampirkan',
-                                        style: theme.textTheme.titleSmall,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
+          ),
+        );
+      }
+    }
+
+    addGroup('HARI INI', today);
+    addGroup('LAMA', older);
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      children: children,
+    );
+  }
+
+  Future<void> _openSidebarSession(_SidebarSession s) async {
+    if (_sessionId == s.id && _entries.isNotEmpty) return;
+    if (!_client.isConnected) {
+      _setStatus('Belum terhubung', isError: true);
+      return;
+    }
+    if (!_client.supportsLoadSession) {
+      _setStatus(
+        'Server tidak mendukung memuat sesi lama (loadSession)',
+        isError: true,
+      );
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _status = 'Memuat riwayat sesi...';
+      _entries.clear();
+      _sessionId = s.id;
+    });
+    // Dari DB lokal: instan tanpa replay server.
+    var fromLocal = false;
+    try {
+      fromLocal = await _loadEntriesFromLocal(s.id);
+    } catch (_) {}
+    if (fromLocal) {
+      _settings.lastSessionId = s.id;
+      await _settings.save();
+      if (!mounted) return;
+      setState(() => _status = 'Sesi dimuat (lokal)');
+      _jumpToLatestInstant();
+      setState(() => _busy = false);
+      _reloadSidebarSessions();
+      return;
+    }
+    try {
+      await _client.loadSession(s.id, _settings.cwd);
+      _settings.lastSessionId = s.id;
+      await _settings.save();
+      if (!mounted) return;
+      for (final e in _entries) {
+        if (e is _AssistantMsg) e.expanded = true;
+      }
+      setState(() => _status = 'Sesi dimuat');
+      _scrollToBottom(force: true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _entries.add(_InfoMsg('Gagal memuat sesi: $e', isError: true));
+        _status = 'Gagal memuat sesi';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+      _flushStreamNow();
+    }
+    _reloadSidebarSessions();
+  }
+
+  Widget _desktopSidebarButton(
+    ThemeData theme, {
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    bool active = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
+        color: active
+            ? theme.colorScheme.primaryContainer.withOpacity(0.35)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 18,
+                  color: active
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                      color: active ? theme.colorScheme.primary : null,
                     ),
+                  ),
+                ),
+              ],
             ),
-            _buildComposer(theme),
-          ],
+          ),
         ),
+      ),
+    );
+  }
+
+  /// Isi area kanan (status bar + daftar chat + composer) - dipakai bersama
+  /// oleh layout mobile dan desktop supaya perilaku streaming/markdown sama.
+  Widget _buildBodyContent(ThemeData theme) {
+    // Panel inline (menu sidebar) tampil di area konten, sidebar tetap tampak.
+    final panel = _panel != null ? _buildPanel(theme) : null;
+    if (panel != null) {
+      return KeyedSubtree(key: ValueKey('panel-$_panel'), child: panel);
+    }
+    return DropTarget(
+      onDragDone: (details) {
+        setState(() => _dragging = false);
+        _addDroppedFiles(details.files);
+      },
+      onDragEntered: (_) => setState(() => _dragging = true),
+      onDragExited: (_) => setState(() => _dragging = false),
+      child: Column(
+        children: [
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: (_statusVisible || _statusIsError)
+                ? GestureDetector(
+                    onTap: () => setState(() => _statusVisible = false),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerHighest
+                            .withOpacity(0.45),
+                        border: Border(
+                          bottom: BorderSide(
+                            color: theme.colorScheme.outlineVariant.withOpacity(
+                              0.35,
+                            ),
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _status,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Icon(
+                            Icons.close_rounded,
+                            size: 14,
+                            color: theme.colorScheme.onSurfaceVariant
+                                .withOpacity(0.6),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : const SizedBox(width: double.infinity, height: 0),
+          ),
+          Expanded(
+            child: _entries.isEmpty
+                ? _buildEmptyState(theme)
+                : Stack(
+                    children: [
+                      NotificationListener<ScrollUpdateNotification>(
+                        onNotification: (notification) {
+                          if (notification.dragDetails != null) {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                          }
+                          return false;
+                        },
+                        child: _SmoothWheel(
+                          controller: _scroll,
+                          child: ListView.builder(
+                            cacheExtent: 600,
+                            addAutomaticKeepAlives: false,
+                            controller: _scroll,
+                            padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
+                            itemCount:
+                                _entries.length +
+                                ((_hasMoreHistory || _loadingOlder) ? 1 : 0),
+                            itemBuilder: (context, i) {
+                              if ((_hasMoreHistory || _loadingOlder) &&
+                                  i == 0) {
+                                return _buildOlderIndicator();
+                              }
+                              final e =
+                                  _entries[(_hasMoreHistory || _loadingOlder)
+                                      ? i - 1
+                                      : i];
+                              final w = _buildEntry(e);
+                              if (e is _UserMsg) {
+                                return KeyedSubtree(
+                                  key: GlobalObjectKey(e),
+                                  child: w,
+                                );
+                              }
+                              return w;
+                            },
+                          ),
+                        ),
+                      ),
+                      if (_navTarget != null)
+                        Positioned(
+                          top: 6,
+                          left: 14,
+                          right: 76,
+                          child: _buildQuestionNavigator(theme),
+                        ),
+                      Positioned(
+                        right: 14,
+                        bottom: 12,
+                        child: IgnorePointer(
+                          ignoring: !_showJumpToBottom,
+                          child: AnimatedScale(
+                            scale: _showJumpToBottom ? 1 : 0,
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutBack,
+                            alignment: Alignment.bottomRight,
+                            child: AnimatedOpacity(
+                              opacity: _showJumpToBottom ? 1 : 0,
+                              duration: const Duration(milliseconds: 180),
+                              child: FloatingActionButton.small(
+                                heroTag: 'jumpToBottom',
+                                tooltip: 'Ke pesan terbaru',
+                                onPressed: _showJumpToBottom
+                                    ? _jumpToBottom
+                                    : null,
+                                child: const Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (_dragging)
+                        Positioned.fill(
+                          child: Container(
+                            color: theme.colorScheme.primary.withOpacity(0.12),
+                            alignment: Alignment.center,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 22,
+                                vertical: 16,
+                              ),
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.surface.withOpacity(
+                                  0.95,
+                                ),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: theme.colorScheme.primary,
+                                  width: 2,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.download_rounded,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      'Lepaskan file di sini untuk dilampirkan',
+                                      style: theme.textTheme.titleSmall,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+          _buildComposer(theme),
+        ],
       ),
     );
   }
@@ -2829,7 +3986,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 borderRadius: BorderRadius.circular(22),
               ),
               child: const Center(
-                child: Text('🦆', style: TextStyle(fontSize: 36)),
+                child: Text('ðŸ¦†', style: TextStyle(fontSize: 36)),
               ),
             ),
             const SizedBox(height: 16),
@@ -2900,7 +4057,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       minLines: 1,
                       maxLines: 6,
                       enabled: !_connecting,
-                      textInputAction: TextInputAction.newline,
+                      textInputAction: _isDesktopLayout()
+                          ? TextInputAction.send
+                          : TextInputAction.newline,
+                      onSubmitted: _isDesktopLayout() ? (_) => _send() : null,
+                      onEditingComplete: _isDesktopLayout() ? () {} : null,
                       decoration: const InputDecoration(
                         hintText: 'Tulis prompt untuk Goose...',
                         border: InputBorder.none,

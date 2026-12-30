@@ -10,7 +10,15 @@ class SettingsScreen extends StatefulWidget {
     required this.settings,
     this.discoverModels,
     this.onApplyModel,
+    this.embedded = false,
+    this.onExit,
   });
+
+  /// True = tampil sebagai panel di dalam area konten chat (tanpa AppBar).
+  final bool embedded;
+
+  /// Dipanggil saat user menekan tombol tutup panel / Simpan (mode embedded).
+  final VoidCallback? onExit;
 
   final Settings settings;
 
@@ -108,16 +116,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (widget.onApplyModel != null && _selectedModel.isNotEmpty) {
       await widget.onApplyModel!(_selectedModel);
     }
-    if (mounted) Navigator.pop(context, true);
+    if (!mounted) return;
+    if (widget.embedded) {
+      widget.onExit?.call();
+    } else {
+      Navigator.pop(context, true);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Pengaturan')),
-      body: ListView(
+    final list = ListView(
         padding: const EdgeInsets.all(16),
         children: [
           // Server section
@@ -277,7 +288,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
             style: theme.textTheme.bodySmall,
           ),
         ],
-      ),
+      );
+
+    if (widget.embedded) {
+      return Material(
+        color: theme.colorScheme.surface,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Pengaturan',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Tutup panel',
+                    onPressed: widget.onExit,
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                  ),
+                ],
+              ),
+            ),
+            Divider(
+              height: 1,
+              color: theme.colorScheme.outlineVariant.withOpacity(0.35),
+            ),
+            Expanded(child: list),
+          ],
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Pengaturan')),
+      body: list,
     );
   }
 

@@ -16,7 +16,15 @@ class PluginScreen extends StatefulWidget {
     this.onInstall,
     this.onInstallPreset,
     this.extensionTab,
+    this.embedded = false,
+    this.onExit,
   });
+
+  /// True = tampil sebagai panel di dalam area konten chat (tanpa AppBar).
+  final bool embedded;
+
+  /// Dipanggil saat user menekan tombol tutup panel (mode embedded).
+  final VoidCallback? onExit;
 
   /// Dipanggil saat user menekan "Instal ke VM". Implementasi ada di
   /// main.dart: kirim prompt terstruktur ke goose agent lewat chat.
@@ -884,24 +892,7 @@ class _PluginScreenState extends State<PluginScreen> {
       });
     }
     final items = _all;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Plugin'),
-        actions: [
-          IconButton(
-            tooltip: 'Tambah plugin (GitHub)',
-            onPressed: () => _addCustomDialog(),
-            icon: const Icon(Icons.add_link),
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'add_plugin',
-        onPressed: () => _addCustomDialog(),
-        icon: const Icon(Icons.add_link),
-        label: const Text('Dari GitHub'),
-      ),
-      body: Column(
+    final body = Column(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
@@ -982,7 +973,67 @@ class _PluginScreenState extends State<PluginScreen> {
                   ),
           ),
         ],
+      );
+
+    if (widget.embedded) {
+      return Material(
+        color: theme.colorScheme.surface,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Plugin',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Tambah plugin (GitHub)',
+                    onPressed: () => _addCustomDialog(),
+                    icon: const Icon(Icons.add_link, size: 20),
+                  ),
+                  IconButton(
+                    tooltip: 'Tutup panel',
+                    onPressed: widget.onExit,
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                  ),
+                ],
+              ),
+            ),
+            Divider(
+              height: 1,
+              color: theme.colorScheme.outlineVariant.withOpacity(0.35),
+            ),
+            Expanded(child: body),
+          ],
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Plugin'),
+        actions: [
+          IconButton(
+            tooltip: 'Tambah plugin (GitHub)',
+            onPressed: () => _addCustomDialog(),
+            icon: const Icon(Icons.add_link),
+          ),
+        ],
       ),
+      floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'add_plugin',
+        onPressed: () => _addCustomDialog(),
+        icon: const Icon(Icons.add_link),
+        label: const Text('Dari GitHub'),
+      ),
+      body: body,
     );
   }
 

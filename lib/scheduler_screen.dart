@@ -22,7 +22,19 @@ const Map<String, String> kSchedulePresets = {
 /// - [showQuickScheduleSheet]: jadwalkan langsung dari dalam chat
 ///   (icon scheduler di topbar) tanpa buka menu penuh.
 class SchedulerScreen extends StatefulWidget {
-  const SchedulerScreen({super.key, this.onCommand, this.onCommandWithResult});
+  const SchedulerScreen({
+    super.key,
+    this.onCommand,
+    this.onCommandWithResult,
+    this.embedded = false,
+    this.onExit,
+  });
+
+  /// True = tampil sebagai panel di dalam area konten chat (tanpa AppBar).
+  final bool embedded;
+
+  /// Dipanggil saat user menekan tombol tutup panel (mode embedded).
+  final VoidCallback? onExit;
 
   /// Kirim prompt ke chat goose (implementasi di main.dart).
   final Future<void> Function(String prompt)? onCommand;
@@ -420,9 +432,7 @@ class _SchedulerScreenState extends State<SchedulerScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Scheduler')),
-      body: ListView(
+    final list = ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
           Card(
@@ -569,7 +579,47 @@ class _SchedulerScreenState extends State<SchedulerScreen> {
             onPressed: _listJobs,
           ),
         ],
-      ),
+      );
+
+    if (widget.embedded) {
+      return Material(
+        color: theme.colorScheme.surface,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Scheduler',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Tutup panel',
+                    onPressed: widget.onExit,
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                  ),
+                ],
+              ),
+            ),
+            Divider(
+              height: 1,
+              color: theme.colorScheme.outlineVariant.withOpacity(0.35),
+            ),
+            Expanded(child: list),
+          ],
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Scheduler')),
+      body: list,
     );
   }
 }

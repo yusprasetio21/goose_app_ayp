@@ -25,6 +25,8 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'mermaid_viewer.dart' show HtmlPreviewPage;
+import 'ppt_html.dart' show deckHtmlThemeId;
+import 'ppt_themes.dart';
 
 const String _kDefaultBg = '0B1220';
 const String _kDefaultAccent = '38BDF8';
@@ -50,6 +52,7 @@ class PptSlide {
     List<String> bullets = const [],
     this.bg,
     this.accent,
+    this.kind = PptSlideKind.content,
   }) : bullets = List<String>.unmodifiable(bullets);
 
   final String title;
@@ -57,14 +60,23 @@ class PptSlide {
   final List<String> bullets;
   final String? bg; // hex tanpa '#'
   final String? accent;
+  final PptSlideKind kind;
 }
 
 class PptDeck {
-  PptDeck({required this.title, required this.slides, required this.source});
+  PptDeck({
+    required this.title,
+    required this.slides,
+    required this.source,
+    this.themeId,
+  });
 
   final String title;
   final List<PptSlide> slides;
   final String source; // HTML asli (untuk tampilan web view)
+  final String? themeId;
+
+  PptTheme get theme => pptThemeById(themeId);
 }
 
 // ---------------------------------------------------------------------------
@@ -161,6 +173,7 @@ class PptDeckParser {
       final bg =
           _attr(openTag, 'data-bg') ?? _bgStyleRe.firstMatch(openTag)?.group(1);
       final accent = _attr(openTag, 'data-accent');
+      final kindRaw = (_attr(openTag, 'data-kind') ?? '').toLowerCase();
 
       slides.add(
         PptSlide(
@@ -169,6 +182,7 @@ class PptDeckParser {
           bullets: bullets,
           bg: _cleanHex(bg),
           accent: _cleanHex(accent),
+          kind: _kindOf(kindRaw, title),
         ),
       );
     }
@@ -181,9 +195,36 @@ class PptDeckParser {
         bullets: slides.first.bullets,
         bg: slides.first.bg,
         accent: slides.first.accent,
+        kind: slides.first.kind,
       );
     }
-    return PptDeck(title: deckTitle, slides: slides, source: source);
+    return PptDeck(
+      title: deckTitle,
+      slides: slides,
+      source: source,
+      themeId: deckHtmlThemeId(source),
+    );
+  }
+
+  /// Tentukan jenis slide dari data-kind; fallback heuristik dari judul.
+  static PptSlideKind _kindOf(String raw, String title) {
+    switch (raw) {
+      case 'cover':
+        return PptSlideKind.cover;
+      case 'section':
+        return PptSlideKind.section;
+      case 'quote':
+        return PptSlideKind.quote;
+      case 'closing':
+        return PptSlideKind.closing;
+      case 'content':
+        return PptSlideKind.content;
+    }
+    final t = title.toLowerCase();
+    if (t.startsWith('terima kasih') || t == 'thank you' || t == 'thanks') {
+      return PptSlideKind.closing;
+    }
+    return PptSlideKind.content;
   }
 
   static String? _firstGroup(String src, String pattern) =>
@@ -688,6 +729,21 @@ class PptDeckCard extends StatelessWidget {
                   ],
                 ),
               ),
+              IconButton(
+                tooltip: 'Lihat kode HTML',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  Icons.code_rounded,
+                  size: 18,
+                  color: cs.onSurfaceVariant,
+                ),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => HtmlPreviewPage(html: code),
+                  ),
+                ),
+              ),
               if (trailing != null) trailing,
             ],
           ),
@@ -751,17 +807,16 @@ class _SlideDeckPageState extends State<SlideDeckPage> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          if (_mobile)
-            IconButton(
-              tooltip: 'Lihat HTML asli',
-              icon: const Icon(Icons.code_rounded),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => HtmlPreviewPage(html: widget.deck.source),
-                ),
+          IconButton(
+            tooltip: 'Lihat HTML asli',
+            icon: const Icon(Icons.code_rounded),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => HtmlPreviewPage(html: widget.deck.source),
               ),
             ),
+          ),
           IconButton(
             tooltip: 'Google Slides',
             icon: const Icon(Icons.open_in_new_rounded),
@@ -783,8 +838,11 @@ class _SlideDeckPageState extends State<SlideDeckPage> {
       body: PageView.builder(
         controller: _controller,
         itemCount: n,
-        itemBuilder: (context, i) =>
-            _SlideView(slide: widget.deck.slides[i], index: i),
+        itemBuilder: (context, i) => _SlideView(
+          slide: widget.deck.slides[i],
+          index: i,
+          theme: widget.deck.theme,
+        ),
       ),
       bottomNavigationBar: SafeArea(
         child: Padding(
@@ -825,137 +883,204 @@ class _SlideDeckPageState extends State<SlideDeckPage> {
 }
 
 class _SlideView extends StatelessWidget {
-  const _SlideView({required this.slide, required this.index});
+  const _SlideView({
+    required this.slide,
+    required this.index,
+    this.theme,
+  });
 
   final PptSlide slide;
   final int index;
+  final PptTheme? theme;
 
   @override
   Widget build(BuildContext context) {
-    final bg = deckColor(slide.bg, accent: false);
+    final th = theme ?? kPptThemes.first;
+    final bg = deckColor(slide.bg ?? th.bg, accent: false);
     final accent = deckColor(
-      slide.accent ?? _kAccentPalette[index % _kAccentPalette.length],
+      slide.accent ?? th.accent,
       accent: true,
     );
+    final accent2 = deckColor(th.accent2, accent: true);
     final light = bg.computeLuminance() > 0.55;
     final titleColor = light ? const Color(0xFF0F172A) : Colors.white;
     final bodyColor = light ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
     final muted = light ? const Color(0xFF475569) : const Color(0xFF94A3B8);
-    final dark = Color.lerp(bg, Colors.black, light ? 0.0 : 0.35)!;
-    final titleSize = slide.title.length > 60 ? 24.0 : 30.0;
+    final bgAlt = deckColor(th.bgAlt, accent: false);
+    final titleSize = switch (slide.kind) {
+      PptSlideKind.cover => slide.title.length > 40 ? 30.0 : 38.0,
+      PptSlideKind.closing => 34.0,
+      PptSlideKind.section => 32.0,
+      PptSlideKind.quote => 26.0,
+      PptSlideKind.content => slide.title.length > 60 ? 22.0 : 27.0,
+    };
+
+    final centered = slide.kind == PptSlideKind.cover ||
+        slide.kind == PptSlideKind.closing;
+
+    final body = Column(
+      crossAxisAlignment:
+          centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (!centered)
+          Container(
+            width: th.barWidth,
+            height: 5,
+            decoration: BoxDecoration(
+              color: accent,
+              borderRadius: BorderRadius.circular(3),
+            ),
+          ),
+        if (!centered) const SizedBox(height: 18),
+        if (slide.title.isNotEmpty)
+          Text(
+            th.uppercaseTitle ? slide.title.toUpperCase() : slide.title,
+            textAlign: centered ? TextAlign.center : TextAlign.start,
+            style: TextStyle(
+              fontSize: titleSize,
+              height: 1.18,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.3,
+              color: slide.kind == PptSlideKind.section ? accent : titleColor,
+            ),
+          ),
+        if ((slide.subtitle ?? '').isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text(
+            slide.subtitle!,
+            textAlign: centered ? TextAlign.center : TextAlign.start,
+            style: TextStyle(fontSize: 16.5, height: 1.5, color: muted),
+          ),
+        ],
+        if (slide.bullets.isNotEmpty) ...[
+          const SizedBox(height: 22),
+          Expanded(
+            child: ListView.builder(
+              padding: EdgeInsets.zero,
+              itemCount: slide.bullets.length,
+              itemBuilder: (context, i) => Padding(
+                padding: const EdgeInsets.only(bottom: 15),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 9,
+                      height: 9,
+                      margin: const EdgeInsets.only(top: 8),
+                      decoration: BoxDecoration(
+                        color: i.isEven ? accent : accent2,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Text(
+                        slide.bullets[i],
+                        style: TextStyle(
+                          fontSize: 18.5,
+                          height: 1.45,
+                          color: bodyColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
 
     return Container(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [bg, dark],
+          colors: [bg, bgAlt, bg],
         ),
       ),
       child: Stack(
         children: [
+          // Motif latar sesuai tema.
+          Positioned.fill(child: _pattern(th, accent, accent2)),
           Positioned(
-            right: -70,
-            top: -70,
+            right: -90,
+            top: -90,
             child: Container(
-              width: 220,
-              height: 220,
+              width: 260,
+              height: 260,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: accent.withOpacity(0.14),
+                color: accent.withOpacity(0.13),
               ),
             ),
           ),
           Positioned(
-            left: -50,
-            bottom: -60,
+            left: -70,
+            bottom: -80,
             child: Container(
-              width: 170,
-              height: 170,
+              width: 200,
+              height: 200,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: accent.withOpacity(0.08),
+                color: accent2.withOpacity(0.09),
               ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(28, 40, 28, 24),
+            padding: EdgeInsets.fromLTRB(
+              centered ? 44 : 34,
+              centered ? 40 : 44,
+              centered ? 44 : 34,
+              30,
+            ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 64,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: accent,
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                if (slide.title.isNotEmpty)
-                  Text(
-                    slide.title,
-                    style: TextStyle(
-                      fontSize: titleSize,
-                      height: 1.25,
-                      fontWeight: FontWeight.w800,
-                      color: titleColor,
-                    ),
-                  ),
-                if ((slide.subtitle ?? '').isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    slide.subtitle!,
-                    style: TextStyle(fontSize: 16.5, height: 1.5, color: muted),
-                  ),
-                ],
-                const SizedBox(height: 16),
                 Expanded(
-                  child: slide.bullets.isEmpty
-                      ? const SizedBox.shrink()
-                      : ListView.builder(
-                          padding: EdgeInsets.zero,
-                          itemCount: slide.bullets.length,
-                          itemBuilder: (context, i) => Padding(
-                            padding: const EdgeInsets.only(bottom: 16),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  margin: const EdgeInsets.only(top: 9),
-                                  decoration: BoxDecoration(
-                                    color: accent,
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Text(
-                                    slide.bullets[i],
-                                    style: TextStyle(
-                                      fontSize: 19,
-                                      height: 1.5,
-                                      color: bodyColor,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Text(
-                    '${index + 1}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: accent.withOpacity(0.8),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 980),
+                      child: body,
                     ),
                   ),
+                ),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: (light ? Colors.black : Colors.white)
+                            .withOpacity(0.07),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: (light ? Colors.black : Colors.white)
+                              .withOpacity(0.16),
+                        ),
+                      ),
+                      child: Text(
+                        '${index + 1}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: muted,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    Container(
+                      width: 26,
+                      height: 3,
+                      decoration: BoxDecoration(
+                        color: accent.withOpacity(0.85),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -964,4 +1089,90 @@ class _SlideView extends StatelessWidget {
       ),
     );
   }
+
+  /// Motif latar (grid / dots / lines) digambar dengan CustomPaint tipis.
+  Widget _pattern(PptTheme th, Color accent, Color accent2) {
+    switch (th.pattern) {
+      case 'grid':
+        return CustomPaint(painter: _DotGridPainter(color: accent.withOpacity(0.10), step: 44, radius: 1.1));
+      case 'dots':
+        return CustomPaint(painter: _DotGridPainter(color: accent.withOpacity(0.16), step: 34, radius: 2.0));
+      case 'lines':
+        return CustomPaint(painter: _LinePatternPainter(color: accent.withOpacity(0.10), step: 26));
+      case 'waves':
+        return CustomPaint(painter: _LinePatternPainter(color: accent2.withOpacity(0.12), step: 18, slanted: true));
+      case 'rings':
+        return CustomPaint(painter: _RingPatternPainter(color: accent.withOpacity(0.10)));
+      case 'glow':
+      case 'noise':
+      default:
+        return const SizedBox.shrink();
+    }
+  }
+}
+
+class _DotGridPainter extends CustomPainter {
+  _DotGridPainter({required this.color, required this.step, required this.radius});
+  final Color color;
+  final double step;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()..color = color;
+    for (double y = step / 2; y < size.height; y += step) {
+      for (double x = step / 2; x < size.width; x += step) {
+        canvas.drawCircle(Offset(x, y), radius, p);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DotGridPainter old) => old.color != color;
+}
+
+class _LinePatternPainter extends CustomPainter {
+  _LinePatternPainter({required this.color, required this.step, this.slanted = false});
+  final Color color;
+  final double step;
+  final bool slanted;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = color
+      ..strokeWidth = 1;
+    if (!slanted) {
+      for (double y = step / 2; y < size.height; y += step) {
+        canvas.drawLine(Offset(0, y), Offset(size.width, y), p);
+      }
+    } else {
+      for (double x = -size.height; x < size.width; x += step) {
+        canvas.drawLine(Offset(x, size.height), Offset(x + size.height, 0), p);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LinePatternPainter old) => old.color != color;
+}
+
+class _RingPatternPainter extends CustomPainter {
+  _RingPatternPainter({required this.color});
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    final c = size.center(Offset.zero);
+    for (double r = 80; r < size.longestSide; r += 70) {
+      canvas.drawCircle(c, r, p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RingPatternPainter old) => old.color != color;
 }

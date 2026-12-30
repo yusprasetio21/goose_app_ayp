@@ -2,6 +2,8 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, LogicalKeyboardKey;
+import 'package:flutter/widgets.dart' show SingleActivator;
 import 'package:markdown_widget/markdown_widget.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -191,6 +193,94 @@ bool _webViewSupported() {
   return Platform.isAndroid || Platform.isIOS;
 }
 
+/// Pembungkus halaman desktop: punya tombol Back yang selalu tersedia,
+/// judul, dan area isi yang bisa di-scroll (supaya konten panjang tidak
+/// membuat route macet).
+class _DesktopFallbackScaffold extends StatelessWidget {
+  const _DesktopFallbackScaffold({
+    super.key,
+    required this.title,
+    required this.child,
+    this.actions = const <Widget>[],
+    this.backgroundColor,
+  });
+
+  final String title;
+  final Widget child;
+  final List<Widget> actions;
+  final Color? backgroundColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      backgroundColor: backgroundColor,
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Kembali',
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: () {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
+          },
+        ),
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: actions,
+      ),
+      body: CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
+          },
+        },
+        child: Focus(
+          autofocus: true,
+          child: SafeArea(
+        child: Column(
+          children: [
+            Material(
+              color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.5),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.desktop_windows_rounded,
+                      size: 14,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Tampilan desktop: pratinjau visual aktif di aplikasi mobile. '
+                        'Isi HTML ditampilkan di bawah (bisa di-copy).',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+                child: child,
+              ),
+            ),
+          ],
+        ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 Widget _webviewFallback(BuildContext context, String kind, String code) {
   final theme = Theme.of(context);
   return Card(
@@ -237,7 +327,6 @@ class _HtmlPreviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!_webViewSupported()) return _webviewFallback(context, 'HTML', code);
     final theme = Theme.of(context);
     final canOpen = code.trim().isNotEmpty && !isStreaming;
     return InkWell(
@@ -328,18 +417,22 @@ class HtmlPreviewPage extends StatefulWidget {
 }
 
 class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
-  late WebViewController _controller;
+  WebViewController? _controller;
   bool _desktopMode = false;
   bool _loading = true;
 
   static const _desktopUa =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
+  bool get _useWebView => _webViewSupported();
+
   @override
   void initState() {
     super.initState();
-    _controller = _createController();
-    _load();
+    if (_useWebView) {
+      _controller = _createController();
+      _load();
+    }
   }
 
   WebViewController _createController() {
@@ -357,7 +450,7 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
   }
 
   void _load() {
-    _controller.loadHtmlString(_prepareHtml(widget.html));
+    _controller?.loadHtmlString(_prepareHtml(widget.html));
   }
 
   void _toggleMode() {
@@ -368,7 +461,7 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
     // Satu controller dipertahankan: cukup ganti User-Agent + muat ulang.
     // (Mengganti instance controller bikin platform view tidak re-attach
     // dengan benar -> toggle terasa mati.)
-    _controller.setUserAgent(_desktopMode ? _desktopUa : null);
+    _controller?.setUserAgent(_desktopMode ? _desktopUa : null);
     _load();
   }
 
@@ -392,8 +485,51 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
 
   @override
   Widget build(BuildContext context) {
+    // DESKTOP: webview_flutter tidak punya implementasi untuk
+    // Windows/macOS/Linux. Jangan pernah membuat WebViewWidget di sini —
+    // sebelumnya itu bikin route menggantung tanpa tombol kembali.
+    if (!_useWebView) {
+      return _DesktopFallbackScaffold(
+        title: 'Preview HTML',
+        actions: [
+          IconButton(
+            tooltip: 'Copy HTML',
+            icon: const Icon(Icons.copy_rounded),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: widget.html));
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('HTML disalin ke clipboard')),
+              );
+            },
+          ),
+        ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Kode HTML presentasi / desain',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            VscCodeBlock(code: widget.html, language: 'html'),
+          ],
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Kembali',
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: () {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
+          },
+        ),
         title: const Text('Preview HTML'),
         actions: [
           IconButton(
@@ -441,7 +577,7 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
               alignment: Alignment.topCenter,
               child: _desktopMode
                   ? SizedBox.expand(
-                      child: WebViewWidget(controller: _controller),
+                      child: WebViewWidget(controller: _controller!),
                     )
                   : Container(
                       margin: const EdgeInsets.symmetric(vertical: 10),
@@ -453,7 +589,7 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
                         ),
                       ),
                       clipBehavior: Clip.antiAlias,
-                      child: WebViewWidget(controller: _controller),
+                      child: WebViewWidget(controller: _controller!),
                     ),
             ),
           ),
@@ -463,6 +599,7 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
   }
 }
 
+
 class _DiagramCard extends StatelessWidget {
   const _DiagramCard({required this.code, this.isStreaming = false});
 
@@ -471,9 +608,6 @@ class _DiagramCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!_webViewSupported()) {
-      return _webviewFallback(context, 'Diagram Mermaid', code);
-    }
     final theme = Theme.of(context);
     final canOpen = code.trim().isNotEmpty && !isStreaming;
     return InkWell(
@@ -573,12 +707,18 @@ class MermaidViewerPage extends StatefulWidget {
 }
 
 class _MermaidViewerPageState extends State<MermaidViewerPage> {
-  late final WebViewController _controller;
+  WebViewController? _controller;
   bool _loading = true;
+
+  bool get _useWebView => _webViewSupported();
 
   @override
   void initState() {
     super.initState();
+    if (!_useWebView) {
+      _loading = false;
+      return;
+    }
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(const Color(0xFF121418))
@@ -654,8 +794,39 @@ class _MermaidViewerPageState extends State<MermaidViewerPage> {
 
   @override
   Widget build(BuildContext context) {
+    // DESKTOP: jangan pernah build WebViewWidget (tidak didukung di
+    // Windows/macOS/Linux) -> tampilkan kode diagram + tombol kembali.
+    if (!_useWebView) {
+      return _DesktopFallbackScaffold(
+        title: 'Grafik Alur',
+        backgroundColor: const Color(0xFF121418),
+        actions: [
+          IconButton(
+            tooltip: 'Copy kode',
+            icon: const Icon(Icons.copy_rounded, color: Colors.white70),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: widget.code));
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Kode diagram disalin')),
+              );
+            },
+          ),
+        ],
+        child: VscCodeBlock(code: widget.code, language: 'mermaid'),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Kembali',
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: () {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
+          },
+        ),
         title: const Text('Grafik Alur'),
         actions: [
           IconButton(
@@ -663,7 +834,7 @@ class _MermaidViewerPageState extends State<MermaidViewerPage> {
             icon: const Icon(Icons.refresh),
             onPressed: () {
               setState(() => _loading = true);
-              _controller.loadHtmlString(_buildHtml(widget.code));
+              _controller?.loadHtmlString(_buildHtml(widget.code));
             },
           ),
         ],
@@ -671,7 +842,7 @@ class _MermaidViewerPageState extends State<MermaidViewerPage> {
       backgroundColor: const Color(0xFF121418),
       body: Stack(
         children: [
-          WebViewWidget(controller: _controller),
+          WebViewWidget(controller: _controller!),
           if (_loading)
             const Positioned(
               top: 0,
