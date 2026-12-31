@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'clipboard_image.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -515,6 +516,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   // Riwayat Sesi, Cari di chat) tampil DI AREA KONTEN (sidebar tetap
   // terlihat). Nilai null = tampilan chat biasa.
   String? _panel;
+
   /// Sesi yang baru ditinggalkan lewat Sesi Baru: update telat dari sesi ini
   /// tidak boleh "mengadopsi" _sessionId yang masih null.
   String? _staleSessionId;
@@ -1998,7 +2000,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return result;
   }
 
-
   Future<void> _installPluginFromCatalog(
     PluginMeta meta,
     Map<String, String> envValues,
@@ -2528,6 +2529,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
     } catch (_) {}
   }
+
   /// Fitur UI Replication: ubah screenshot / deskripsi UI menjadi satu file
   /// HTML mandiri yang bisa langsung dipratinjau di chat (kartu Preview Web).
   Future<void> _newUiReplication() async {
@@ -2550,7 +2552,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       const fence = '```';
       setState(() {
         _entries.add(_UserMsg('UI Replication: ${res.name}'));
-        _entries.add(_AssistantMsg('$fence' 'html\n$html\n$fence'));
+        _entries.add(
+          _AssistantMsg(
+            '$fence'
+            'html\n$html\n$fence',
+          ),
+        );
       });
       await _persistEntries();
       _scrollToBottom(force: true);
@@ -2591,63 +2598,62 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     await _send();
   }
 
-  /// Prompt presentasi: menyebut tema, jumlah slide, gaya visual, dan
-  /// melampirkan contoh layout (gambar) agar Goose meniru nuansanya.
-  String _presentationPrompt(
-    String topic,
-    PptTheme theme,
-    int slideCount,
-    List<PptStudioImage> images,
-    PptOutline outline, {
-    bool replicateUi = false,
-  }) {
-    final b = StringBuffer();
-    b.writeln(
-      'Buat presentasi "$topic" (sekitar $slideCount slide). '
-      'Gaya visual: tema "${theme.name}" (${theme.tagline}); '
-      'warna latar #${theme.bg}, aksen #${theme.accent} dan #${theme.accent2}, '
-      'teks #${theme.text}. Font judul ${theme.display}, isi ${theme.body}. '
-      'Motif latar: ${theme.pattern}.',
-    );
-    b.writeln(
-      'WAJIB pakai fitur slide Goose Aye: balas HANYA satu blok kode ```html '
-      'yang diawali komentar '
-      '<!-- goose-aye:deck title="Judul" theme="${theme.id}" --> '
-      'lalu <section class="slide" data-kind="cover"> ... </section> '
-      'berisi <h1> + <ul><li>. Variasikan layout: cover hero di awal, '
-      'section di tengah, content 4-5 poin, penutup "Terima Kasih". '
-      'Boleh pakai data-bg / data-accent untuk variasi warna tiap slide. '
-      'JANGAN jalankan Python/script di VM, JANGAN buat file .pptx, JANGAN '
-      'pakai library eksternal - dek dirender langsung oleh aplikasi Goose '
-      'Aye dan bisa di-export ke PPT/Google Slides dari aplikasi.',
-    );
-    if (replicateUi) {
-      b.writeln(
-        'MODE UI REPLICATION: slide harus mereplikasi tampilan UI dari '
-        'gambar/screenshot referensi yang dilampirkan - tiru layout, warna, '
-        'komponen (tombol, kartu, navbar), tipografi, dan spacing-nya '
-        'sedekat mungkin. Boleh menambahkan blok HTML/CSS kecil (inline '
-        'style) di dalam slide untuk meniru elemen UI. '
-        'Jika tidak ada screenshot, buat replikasi UI untuk "$topic".',
-      );
-    }
-    if (images.isNotEmpty) {
-      b.writeln(
-        'Perhatikan ${images.length} foto layout/contoh yang dilampirkan: '
-        'tiru nuansa tata letak, hierarki teks, dan warna utamanya.',
-      );
-    }
-    if (outline.slides.length > 2) {
-      b.writeln('');
-      b.writeln('Kerangka ide (boleh dikembangkan):');
-      for (final s in outline.slides) {
-        final bl = s.bullets.isEmpty ? '' : ' - ${s.bullets.join('; ')}';
-        b.writeln('- ${s.title}$bl');
-      }
-    }
-    return b.toString();
-  }
-
+  /// Prompt presentasi: menyebut tema, jumlah slide, gaya visual, dan
+  /// melampirkan contoh layout (gambar) agar Goose meniru nuansanya.
+  String _presentationPrompt(
+    String topic,
+    PptTheme theme,
+    int slideCount,
+    List<PptStudioImage> images,
+    PptOutline outline, {
+    bool replicateUi = false,
+  }) {
+    final b = StringBuffer();
+    b.writeln(
+      'Buat presentasi "$topic" (sekitar $slideCount slide). '
+      'Gaya visual: tema "${theme.name}" (${theme.tagline}); '
+      'warna latar #${theme.bg}, aksen #${theme.accent} dan #${theme.accent2}, '
+      'teks #${theme.text}. Font judul ${theme.display}, isi ${theme.body}. '
+      'Motif latar: ${theme.pattern}.',
+    );
+    b.writeln(
+      'WAJIB pakai fitur slide Goose Aye: balas HANYA satu blok kode ```html '
+      'yang diawali komentar '
+      '<!-- goose-aye:deck title="Judul" theme="${theme.id}" --> '
+      'lalu <section class="slide" data-kind="cover"> ... </section> '
+      'berisi <h1> + <ul><li>. Variasikan layout: cover hero di awal, '
+      'section di tengah, content 4-5 poin, penutup "Terima Kasih". '
+      'Boleh pakai data-bg / data-accent untuk variasi warna tiap slide. '
+      'JANGAN jalankan Python/script di VM, JANGAN buat file .pptx, JANGAN '
+      'pakai library eksternal - dek dirender langsung oleh aplikasi Goose '
+      'Aye dan bisa di-export ke PPT/Google Slides dari aplikasi.',
+    );
+    if (replicateUi) {
+      b.writeln(
+        'MODE UI REPLICATION: slide harus mereplikasi tampilan UI dari '
+        'gambar/screenshot referensi yang dilampirkan - tiru layout, warna, '
+        'komponen (tombol, kartu, navbar), tipografi, dan spacing-nya '
+        'sedekat mungkin. Boleh menambahkan blok HTML/CSS kecil (inline '
+        'style) di dalam slide untuk meniru elemen UI. '
+        'Jika tidak ada screenshot, buat replikasi UI untuk "$topic".',
+      );
+    }
+    if (images.isNotEmpty) {
+      b.writeln(
+        'Perhatikan ${images.length} foto layout/contoh yang dilampirkan: '
+        'tiru nuansa tata letak, hierarki teks, dan warna utamanya.',
+      );
+    }
+    if (outline.slides.length > 2) {
+      b.writeln('');
+      b.writeln('Kerangka ide (boleh dikembangkan):');
+      for (final s in outline.slides) {
+        final bl = s.bullets.isEmpty ? '' : ' - ${s.bullets.join('; ')}';
+        b.writeln('- ${s.title}$bl');
+      }
+    }
+    return b.toString();
+  }
 
   Future<void> _openSessions() async {
     if (!_client.isConnected) {
@@ -2980,7 +2986,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   // UI
   // ---------------------------------------------------------------------------
 
-
   // ---------------------------------------------------------------------------
   // UI
   // ---------------------------------------------------------------------------
@@ -3080,7 +3085,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     Text('Buat Presentasi'),
                   ],
                 ),
-              ),              PopupMenuItem(
+              ),
+              PopupMenuItem(
                 value: 'uirepl',
                 child: Row(
                   children: [
@@ -3169,16 +3175,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       child: Row(
         children: [
           IconButton(
-            tooltip: _panel != null
-                ? 'Tutup panel'
-                : 'Kembali (sesi baru)',
+            tooltip: _panel != null ? 'Tutup panel' : 'Kembali (sesi baru)',
             onPressed: _panel != null
                 ? _closePanel
                 : (canBack ? _newChat : null),
             icon: Icon(
-              _panel != null
-                  ? Icons.close_rounded
-                  : Icons.arrow_back_rounded,
+              _panel != null ? Icons.close_rounded : Icons.arrow_back_rounded,
               size: 20,
             ),
             visualDensity: VisualDensity.compact,
@@ -3190,10 +3192,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   (_sessionId == null
                       ? 'Goose Aye'
                       : (_entries.isNotEmpty &&
-                        _entries.first is _UserMsg &&
-                        (_entries.first as _UserMsg).text.isNotEmpty)
-                  ? (_entries.first as _UserMsg).text
-                  : 'Goose Aye'),
+                            _entries.first is _UserMsg &&
+                            (_entries.first as _UserMsg).text.isNotEmpty)
+                      ? (_entries.first as _UserMsg).text
+                      : 'Goose Aye'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.titleSmall?.copyWith(
@@ -4037,6 +4039,52 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Paste dari clipboard: gambar (png/jpeg) langsung jadi attachment
+  /// (seperti goose desktop); selain itu teks disisipkan di kursor.
+  Future<void> _pasteFromClipboard() async {
+    // 1) Coba baca GAMBAR dari clipboard (Windows: CF_DIB -> PNG).
+    try {
+      final bytes = readClipboardImagePng();
+      if (bytes != null && bytes.isNotEmpty) {
+        final f = File(
+          '${Directory.systemTemp.path}'
+          '/paste-${DateTime.now().millisecondsSinceEpoch}.png',
+        );
+        await f.writeAsBytes(bytes, flush: true);
+        if (!mounted) return;
+        setState(() {
+          _attachments.add(
+            _Attachment(
+              name: f.uri.pathSegments.last,
+              path: f.path,
+              mime: 'image/png',
+              bytes: bytes,
+              isImage: true,
+            ),
+          );
+        });
+        _setStatus('Gambar dari clipboard dilampirkan');
+        return;
+      }
+    } catch (_) {}
+    // 2) Fallback: paste teks biasa di posisi kursor.
+    final t = await readClipboardText();
+    if (t == null || t.isEmpty) return;
+    try {
+      final sel = _input.selection;
+      final base = sel.baseOffset < 0 ? _input.text.length : sel.baseOffset;
+      final extent = sel.extentOffset < 0
+          ? _input.text.length
+          : sel.extentOffset;
+      final start = base < extent ? base : extent;
+      final end = base < extent ? extent : base;
+      _input.value = TextEditingValue(
+        text: _input.text.replaceRange(start, end, t),
+        selection: TextSelection.collapsed(offset: start + t.length),
+      );
+    } catch (_) {}
+  }
+
   Widget _buildComposer(ThemeData theme) {
     return SafeArea(
       top: false,
@@ -4075,25 +4123,48 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     ),
                     visualDensity: VisualDensity.compact,
                   ),
+                  IconButton(
+                    tooltip: 'Paste clipboard (Ctrl+V) - gambar/teks',
+                    onPressed: _busy || _connecting
+                        ? null
+                        : _pasteFromClipboard,
+                    icon: Icon(
+                      Icons.content_paste_rounded,
+                      color: theme.colorScheme.primary,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                  ),
                   Expanded(
-                    child: TextField(
-                      controller: _input,
-                      focusNode: _inputFocus,
-                      minLines: 1,
-                      maxLines: 6,
-                      enabled: !_connecting,
-                      textInputAction: _isDesktopLayout()
-                          ? TextInputAction.send
-                          : TextInputAction.newline,
-                      onSubmitted: _isDesktopLayout() ? (_) => _send() : null,
-                      onEditingComplete: _isDesktopLayout() ? () {} : null,
-                      decoration: const InputDecoration(
-                        hintText: 'Tulis prompt untuk Goose...',
-                        border: InputBorder.none,
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 10,
+                    child: CallbackShortcuts(
+                      bindings: {
+                        const SingleActivator(
+                          LogicalKeyboardKey.keyV,
+                          control: true,
+                        ): _pasteFromClipboard,
+                        const SingleActivator(
+                          LogicalKeyboardKey.keyV,
+                          meta: true,
+                        ): _pasteFromClipboard,
+                      },
+                      child: TextField(
+                        controller: _input,
+                        focusNode: _inputFocus,
+                        minLines: 1,
+                        maxLines: 6,
+                        enabled: !_connecting,
+                        textInputAction: _isDesktopLayout()
+                            ? TextInputAction.send
+                            : TextInputAction.newline,
+                        onSubmitted: _isDesktopLayout() ? (_) => _send() : null,
+                        onEditingComplete: _isDesktopLayout() ? () {} : null,
+                        decoration: const InputDecoration(
+                          hintText: 'Tulis prompt untuk Goose...',
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 10,
+                          ),
                         ),
                       ),
                     ),
