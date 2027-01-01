@@ -2,13 +2,15 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData, LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, LogicalKeyboardKey;
 import 'package:flutter/widgets.dart' show SingleActivator;
 import 'package:markdown_widget/markdown_widget.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'code_highlight.dart';
 import 'content_viewer.dart';
+import 'file_viewer.dart';
 import 'ppt_deck.dart';
 
 /// Merender teks assistant sebagai markdown (bold, list, code block, dll).
@@ -114,6 +116,8 @@ class MarkdownWithDiagrams extends StatelessWidget {
   }
 
   Widget _md(BuildContext context, String data) {
+    // Path file yang disebut AI otomatis jadi link file:// -> viewer ala VS Code.
+    data = linkifyFilePaths(data);
     final trimmed = data.trim();
     if (trimmed.isEmpty) return const SizedBox.shrink();
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -239,41 +243,46 @@ class _DesktopFallbackScaffold extends StatelessWidget {
         child: Focus(
           autofocus: true,
           child: SafeArea(
-        child: Column(
-          children: [
-            Material(
-              color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.5),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.desktop_windows_rounded,
-                      size: 14,
-                      color: theme.colorScheme.onSurfaceVariant,
+            child: Column(
+              children: [
+                Material(
+                  color: theme.colorScheme.surfaceContainerHighest.withOpacity(
+                    0.5,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Tampilan desktop: pratinjau visual aktif di aplikasi mobile. '
-                        'Isi HTML ditampilkan di bawah (bisa di-copy).',
-                        style: theme.textTheme.bodySmall?.copyWith(
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.desktop_windows_rounded,
+                          size: 14,
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Tampilan desktop: pratinjau visual aktif di aplikasi mobile. '
+                            'Isi HTML ditampilkan di bawah (bisa di-copy).',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+                    child: child,
+                  ),
+                ),
+              ],
             ),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-                child: child,
-              ),
-            ),
-          ],
-        ),
           ),
         ),
       ),
@@ -508,9 +517,9 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
           children: [
             Text(
               'Kode HTML presentasi / desain',
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
+              style: Theme.of(
+                context,
+              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 8),
             VscCodeBlock(code: widget.html, language: 'html'),
@@ -598,7 +607,6 @@ class _HtmlPreviewPageState extends State<HtmlPreviewPage> {
     );
   }
 }
-
 
 class _DiagramCard extends StatelessWidget {
   const _DiagramCard({required this.code, this.isStreaming = false});

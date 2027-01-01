@@ -18,6 +18,7 @@ import 'acp_client.dart';
 import 'chat_store.dart';
 import 'code_highlight.dart';
 import 'content_viewer.dart';
+import 'file_viewer.dart';
 import 'mermaid_viewer.dart';
 import 'ppt_deck.dart';
 import 'ppt_html.dart';
@@ -885,6 +886,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _inputFocus.addListener(_onInputFocus);
     _settings = widget.settings;
     _scroll.addListener(_onScroll);
+    FileViewerPage.agentFetch = _runVmCommandWithResult;
     _client.onAgentText = _onAgentText;
     _client.onAgentThought = _onAgentThought;
     _client.onUserMessageChunk = _onUserMessageChunk;

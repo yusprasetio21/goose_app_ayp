@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'file_viewer.dart';
 import 'github_repo_page.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -95,6 +96,12 @@ IconData iconForUrl(String url) {
 Future<void> openSmartLink(BuildContext context, String url) async {
   final trimmed = url.trim();
   if (trimmed.isEmpty) return;
+  // file:// -> viewer file ala VS Code (path file yang AI sebut di chat).
+  final fp = parseFileUrl(trimmed);
+  if (fp != null) {
+    FileViewerPage.open(context, fp);
+    return;
+  }
   final uri = Uri.tryParse(trimmed);
   if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
     ScaffoldMessenger.of(
