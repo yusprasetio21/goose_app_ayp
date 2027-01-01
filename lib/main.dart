@@ -10,6 +10,7 @@ import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'clipboard_image.dart';
+import 'package:pasteboard/pasteboard.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -4067,6 +4068,33 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         return;
       }
     } catch (_) {}
+    // 1b) Mobile (iOS/Android): baca gambar dari clipboard via pasteboard.
+    if (Platform.isIOS || Platform.isAndroid) {
+      try {
+        final mbytes = await Pasteboard.image;
+        if (mbytes != null && mbytes.isNotEmpty) {
+          final f = File(
+            '${Directory.systemTemp.path}'
+            '/paste-${DateTime.now().millisecondsSinceEpoch}.png',
+          );
+          await f.writeAsBytes(mbytes, flush: true);
+          if (!mounted) return;
+          setState(() {
+            _attachments.add(
+              _Attachment(
+                name: f.uri.pathSegments.last,
+                path: f.path,
+                mime: 'image/png',
+                bytes: mbytes,
+                isImage: true,
+              ),
+            );
+          });
+          _setStatus('Gambar dari clipboard dilampirkan');
+          return;
+        }
+      } catch (_) {}
+    }
     // 2) Fallback: paste teks biasa di posisi kursor.
     final t = await readClipboardText();
     if (t == null || t.isEmpty) return;
