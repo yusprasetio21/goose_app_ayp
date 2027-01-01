@@ -32,6 +32,7 @@ import 'plugin_screen.dart';
 import 'scheduler_screen.dart';
 import 'settings_screen.dart';
 import 'settings_store.dart';
+import 'update_checker.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -887,6 +888,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _settings = widget.settings;
     _scroll.addListener(_onScroll);
     FileViewerPage.agentFetch = _runVmCommandWithResult;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) UpdateChecker.maybeCheck(context);
+    });
     _client.onAgentText = _onAgentText;
     _client.onAgentThought = _onAgentThought;
     _client.onUserMessageChunk = _onUserMessageChunk;

@@ -1,7 +1,8 @@
 /// Viewer file ala VS Code: tab-bar (bisa tutup per tab), syntax highlight
-/// via VscCodeBlock, dan sumber konten adaptif:
+/// warna-warni (tema Dark+), gutter nomor baris, search dalam file (Ctrl+F
+/// di desktop / icon 🔍 di mobile), copy isi file, dan sumber konten adaptif:
 /// - Windows/desktop: baca file langsung (app jalan di VM yang sama).
-/// - Mobile: ambil via agent goose (onFetch -> prompt baca file di VM).
+/// - Mobile: ambil via agent goose (agentFetch -> prompt baca file di VM).
 ///
 /// Path file yang disebut AI di chat otomatis di-linkify (lihat
 /// [linkifyFilePaths]) dan diklik -> openSmartLink -> [FileViewerPage.open].
@@ -10,7 +11,9 @@ library;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, LogicalKeyboardKey;
+import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import 'code_highlight.dart';
 
@@ -94,7 +97,35 @@ class _OpenedTab {
   String? content;
   String? error;
   bool loading = false;
+  List<String>? _lines;
+
+  /// Baris-baris file (lazy + normalisasi CRLF, buang trailing kosong).
+  List<String> lines() {
+    final cached = _lines;
+    if (cached != null) return cached;
+    var l = (content ?? '').replaceAll('\r', '').split('\n');
+    if (l.length > 1 && l.last.isEmpty) l.removeLast();
+    return _lines = l;
+  }
 }
+
+/// Satu hasil pencarian di dalam file (baris + rentang kolom).
+class _Match {
+  _Match(this.line, this.start, this.end);
+  final int line;
+  final int start;
+  final int end;
+}
+
+// Palet editor (VS Code Dark+)
+const _kEditorBg = Color(0xFF1E1E1E);
+const _kHeaderBg = Color(0xFF252526);
+const _kDefault = Color(0xFFD4D4D4);
+const _kGutter = Color(0xFF6E7681);
+const _kGutterActive = Color(0xFFDCDCAA);
+const _kMatchBg = Color(0xFF623315); // hasil cari lain (coklat VS Code)
+const _kMatchCurBg = Color(0xFF9E6A03); // hasil cari aktif (oranye)
+const _kCurLineBg = Color(0x12FFD54F);
 
 class FileViewerPage extends StatefulWidget {
   const FileViewerPage({super.key, required this.path});
@@ -121,10 +152,24 @@ class _FileViewerPageState extends State<FileViewerPage> {
 
   int _active = 0;
 
+  // Pencarian dalam file
+  final _searchCtrl = TextEditingController();
+  final _searchFocus = FocusNode();
+  final _itemScroll = ItemScrollController();
+  bool _searchOpen = false;
+  String _query = '';
+  List<_Match> _matches = [];
+  int _currentMatch = -1;
+
   _OpenedTab? get _current =>
       _tabs.isEmpty || _active < 0 || _active >= _tabs.length
       ? null
       : _tabs[_active];
+
+  int? get _currentLine {
+    if (_currentMatch < 0 || _currentMatch >= _matches.length) return null;
+    return _matches[_currentMatch].line;
+  }
 
   @override
   void initState() {
@@ -138,6 +183,13 @@ class _FileViewerPageState extends State<FileViewerPage> {
       _active = _tabs.length - 1;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) => _load(_active));
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    _searchFocus.dispose();
+    super.dispose();
   }
 
   Future<void> _load(int idx) async {
@@ -192,8 +244,129 @@ class _FileViewerPageState extends State<FileViewerPage> {
         return;
       }
       if (_active >= _tabs.length) _active = _tabs.length - 1;
+      _recomputeMatches();
     });
   }
+
+  // ------------------------------------------------------------------
+  // Search dalam file
+  // ------------------------------------------------------------------
+
+  void _openSearch() {
+    setState(() => _searchOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _searchFocus.requestFocus(),
+    );
+  }
+
+  void _closeSearch() {
+    _searchFocus.unfocus();
+    setState(() {
+      _searchOpen = false;
+      _searchCtrl.clear();
+      _query = '';
+      _matches = [];
+      _currentMatch = -1;
+    });
+  }
+
+  void _onQuery(String q) {
+    setState(() => _query = q);
+    _recomputeMatches();
+    if (mounted) setState(() {});
+  }
+
+  void _recomputeMatches() {
+    _matches = [];
+    _currentMatch = -1;
+    final tab = _current;
+    final q = _query.trim().toLowerCase();
+    if (tab == null || tab.content == null || q.isEmpty) return;
+    final lines = tab.lines();
+    for (var li = 0; li < lines.length; li++) {
+      final lower = lines[li].toLowerCase();
+      var i = 0;
+      while (true) {
+        final idx = lower.indexOf(q, i);
+        if (idx < 0) break;
+        _matches.add(_Match(li, idx, idx + q.length));
+        i = idx + q.length;
+      }
+    }
+    if (_matches.isNotEmpty) {
+      _currentMatch = 0;
+      _jumpToCurrent(animate: false);
+    }
+  }
+
+  void _jumpToCurrent({bool animate = true}) {
+    if (_currentMatch < 0 || _currentMatch >= _matches.length) return;
+    if (!_itemScroll.isAttached) return;
+    _itemScroll.scrollTo(
+      index: _matches[_currentMatch].line,
+      alignment: 0.3,
+      duration: Duration(milliseconds: animate ? 180 : 1),
+    );
+  }
+
+  void _moveMatch(int delta) {
+    if (_matches.isEmpty) return;
+    setState(() {
+      _currentMatch = (_currentMatch + delta) % _matches.length;
+    });
+    _jumpToCurrent();
+  }
+
+  /// Span satu baris: highlight VS Code + overlay hasil pencarian.
+  List<TextSpan> _lineSpans(int lineIdx, String text) {
+    final base = VscCodeBlock.highlightSpans(text);
+    final q = _query.trim().toLowerCase();
+    if (!_searchOpen || q.isEmpty || _matches.isEmpty) return base;
+
+    final out = <TextSpan>[];
+    var pos = 0;
+    for (final s in base) {
+      final sText = s.text ?? '';
+      if (sText.isEmpty) {
+        out.add(s);
+        continue;
+      }
+      final low = sText.toLowerCase();
+      var i = 0;
+      while (i < sText.length) {
+        final idx = low.indexOf(q, i);
+        if (idx < 0) {
+          out.add(TextSpan(text: sText.substring(i), style: s.style));
+          break;
+        }
+        if (idx > i) {
+          out.add(TextSpan(text: sText.substring(i, idx), style: s.style));
+        }
+        final abs = pos + idx;
+        final isCur =
+            _currentMatch >= 0 &&
+            _currentMatch < _matches.length &&
+            _matches[_currentMatch].line == lineIdx &&
+            abs >= _matches[_currentMatch].start &&
+            abs < _matches[_currentMatch].end;
+        out.add(
+          TextSpan(
+            text: sText.substring(idx, idx + q.length),
+            style: (s.style ?? const TextStyle()).copyWith(
+              backgroundColor: isCur ? _kMatchCurBg : _kMatchBg,
+            ),
+          ),
+        );
+        i = idx + q.length;
+      }
+      pos += sText.length;
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------
+  // UI
+  // ------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
@@ -209,6 +382,12 @@ class _FileViewerPageState extends State<FileViewerPage> {
         actions: [
           if (tab?.content != null)
             IconButton(
+              tooltip: 'Cari di file (Ctrl+F)',
+              icon: const Icon(Icons.search_rounded, size: 20),
+              onPressed: _openSearch,
+            ),
+          if (tab?.content != null)
+            IconButton(
               tooltip: 'Salin isi file',
               icon: const Icon(Icons.copy_rounded, size: 20),
               onPressed: () {
@@ -220,76 +399,165 @@ class _FileViewerPageState extends State<FileViewerPage> {
             ),
         ],
       ),
-      body: Column(
-        children: [
-          SizedBox(
-            height: 42,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              children: [
-                for (var i = 0; i < _tabs.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () {
-                        setState(() => _active = i);
-                        _load(i);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: BoxDecoration(
-                          color: i == _active
-                              ? theme.colorScheme.primary.withOpacity(0.15)
-                              : theme.colorScheme.surfaceContainerHighest
-                                    .withOpacity(0.4),
+      body: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+              _openSearch,
+          const SingleActivator(LogicalKeyboardKey.keyF, meta: true):
+              _openSearch,
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            if (_searchOpen) _closeSearch();
+          },
+        },
+        child: Focus(
+          autofocus: true,
+          child: Column(
+            children: [
+              SizedBox(
+                height: 42,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  children: [
+                    for (var i = 0; i < _tabs.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: InkWell(
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: i == _active
-                                ? theme.colorScheme.primary
-                                : theme.dividerColor,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.description_outlined,
-                              size: 14,
-                              color: theme.colorScheme.primary,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              _tabs[i].path
-                                  .split(Platform.isWindows ? r'\' : '/')
-                                  .last,
-                              style: const TextStyle(fontSize: 12.5),
-                            ),
-                            const SizedBox(width: 6),
-                            InkWell(
-                              onTap: () => _closeTab(i),
-                              child: Icon(
-                                Icons.close_rounded,
-                                size: 14,
-                                color: theme.colorScheme.onSurfaceVariant,
+                          onTap: () {
+                            setState(() {
+                              _active = i;
+                              _recomputeMatches();
+                            });
+                            _load(i);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              color: i == _active
+                                  ? theme.colorScheme.primary.withOpacity(0.15)
+                                  : theme.colorScheme.surfaceContainerHighest
+                                        .withOpacity(0.4),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: i == _active
+                                    ? theme.colorScheme.primary
+                                    : theme.dividerColor,
                               ),
                             ),
-                          ],
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.description_outlined,
+                                  size: 14,
+                                  color: theme.colorScheme.primary,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  _tabs[i].path
+                                      .split(Platform.isWindows ? r'\' : '/')
+                                      .last,
+                                  style: const TextStyle(fontSize: 12.5),
+                                ),
+                                const SizedBox(width: 6),
+                                InkWell(
+                                  onTap: () => _closeTab(i),
+                                  child: Icon(
+                                    Icons.close_rounded,
+                                    size: 14,
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
+                  ],
+                ),
+              ),
+              if (_searchOpen) ...[
+                const Divider(height: 1),
+                _buildSearchBar(theme),
               ],
+              const Divider(height: 1),
+              Expanded(child: _buildMain(theme, tab)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSearchBar(ThemeData theme) {
+    final total = _matches.length;
+    final cur = total == 0 ? 0 : _currentMatch + 1;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+      color: _kHeaderBg,
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _searchCtrl,
+              focusNode: _searchFocus,
+              style: const TextStyle(fontSize: 13.5),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: 'Cari di file...',
+                prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                filled: true,
+                fillColor: theme.colorScheme.surfaceContainerHighest
+                    .withOpacity(0.5),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+              onChanged: _onQuery,
+              onSubmitted: (_) => _moveMatch(1), // Enter = hasil berikutnya
             ),
           ),
-          const Divider(height: 1),
-          Expanded(child: _buildBody(theme, tab)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Text(
+              _query.isEmpty ? '' : '$cur/$total',
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontFamily: 'monospace',
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Hasil sebelumnya',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 20),
+            onPressed: total == 0 ? null : () => _moveMatch(-1),
+          ),
+          IconButton(
+            tooltip: 'Hasil berikutnya',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
+            onPressed: total == 0 ? null : () => _moveMatch(1),
+          ),
+          IconButton(
+            tooltip: 'Tutup pencarian',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close_rounded, size: 18),
+            onPressed: _closeSearch,
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildBody(ThemeData theme, _OpenedTab? tab) {
+  Widget _buildMain(ThemeData theme, _OpenedTab? tab) {
     if (tab == null) return const SizedBox.shrink();
     if (tab.loading) {
       return const Center(child: CircularProgressIndicator());
@@ -326,12 +594,62 @@ class _FileViewerPageState extends State<FileViewerPage> {
         ),
       );
     }
-    final content = tab.content ?? '';
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(12),
-      child: SizedBox(
-        width: double.infinity,
-        child: VscCodeBlock(code: content, language: _langOf(tab.path)),
+    return _buildEditor(tab);
+  }
+
+  /// Editor ala VS Code: latar #1E1E1E, gutter nomor baris, lazy per baris.
+  Widget _buildEditor(_OpenedTab tab) {
+    return ColoredBox(
+      color: _kEditorBg,
+      child: ScrollablePositionedList.builder(
+        itemCount: tab.lines().length,
+        itemScrollController: _itemScroll,
+        padding: const EdgeInsets.fromLTRB(0, 6, 0, 32),
+        itemBuilder: (context, i) => _buildLine(tab, i),
+      ),
+    );
+  }
+
+  Widget _buildLine(_OpenedTab tab, int lineIdx) {
+    final lines = tab.lines();
+    final raw = lineIdx < lines.length ? lines[lineIdx] : '';
+    final text = raw.isEmpty ? ' ' : raw; // jaga tinggi baris kosong
+    final curLine = _currentLine;
+    final isCur = curLine == lineIdx;
+    return Container(
+      color: isCur ? _kCurLineBg : null,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 46,
+            child: Text(
+              '${lineIdx + 1}',
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 13,
+                height: 1.5,
+                color: _kGutter,
+              ).copyWith(color: isCur ? _kGutterActive : _kGutter),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: SelectableText.rich(
+              TextSpan(
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 13,
+                  height: 1.5,
+                  color: _kDefault,
+                ),
+                children: _lineSpans(lineIdx, text),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
