@@ -4239,24 +4239,38 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                           meta: true,
                         ): _pasteFromClipboard,
                       },
-                      child: TextField(
-                        controller: _input,
-                        focusNode: _inputFocus,
-                        minLines: 1,
-                        maxLines: 6,
-                        enabled: !_connecting,
-                        textInputAction: _isDesktopLayout()
-                            ? TextInputAction.send
-                            : TextInputAction.newline,
-                        onSubmitted: _isDesktopLayout() ? (_) => _send() : null,
-                        onEditingComplete: _isDesktopLayout() ? () {} : null,
-                        decoration: const InputDecoration(
-                          hintText: 'Tulis prompt untuk Goose...',
-                          border: InputBorder.none,
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 10,
+                      child: Actions(
+                        actions: {
+                          // Override Ctrl+V bawaan EditableText (yang cuma
+                          // paste teks) supaya gambar clipboard tetap kebaca.
+                          PasteTextIntent: CallbackAction<PasteTextIntent>(
+                            onInvoke: (_) {
+                              _pasteFromClipboard();
+                              return null;
+                            },
+                          ),
+                        },
+                        child: TextField(
+                          controller: _input,
+                          focusNode: _inputFocus,
+                          minLines: 1,
+                          maxLines: 6,
+                          enabled: !_connecting,
+                          textInputAction: _isDesktopLayout()
+                              ? TextInputAction.send
+                              : TextInputAction.newline,
+                          onSubmitted: _isDesktopLayout()
+                              ? (_) => _send()
+                              : null,
+                          onEditingComplete: _isDesktopLayout() ? () {} : null,
+                          decoration: const InputDecoration(
+                            hintText: 'Tulis prompt untuk Goose...',
+                            border: InputBorder.none,
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 10,
+                            ),
                           ),
                         ),
                       ),

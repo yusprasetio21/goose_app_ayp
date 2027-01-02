@@ -20,7 +20,11 @@ Uint8List? readClipboardImagePng() {
   if (w32.OpenClipboard(null).value != true) return null;
   Uint8List? dib;
   try {
-    final handle = w32.GetClipboardData(w32.CF_DIB).value;
+    // CF_DIB (8) dulu; Snipping Tool Win11 sering menaruh CF_DIBV5 (17) saja.
+    var handle = w32.GetClipboardData(w32.CF_DIB).value;
+    if (handle == _nullPtr) {
+      handle = w32.GetClipboardData(w32.CF_DIBV5).value;
+    }
     if (handle == _nullPtr) return null;
     final hglobal = w32.HGLOBAL(handle as Pointer);
     final locked = w32.GlobalLock(hglobal).value;
