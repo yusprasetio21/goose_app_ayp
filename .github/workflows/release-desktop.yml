@@ -107,7 +107,10 @@ jobs:
       - name: Create DMG
         run: |
           VER=$(grep -E '^version:' pubspec.yaml | sed 's/version: //; s/+.*//')
-          APP=$(ls build/macos/Build/Products/Release/*.app | head -n 1)
+          APP=$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' -type d | head -n 1)
+          echo "APP=$APP"
+          ls -la "$APP" | head -5
+          rm -f "GooseAye-${VER}-macos.dmg"
           hdiutil create -volname "Goose Aye" -srcfolder "$APP" \
             -format UDZO -ov "GooseAye-${VER}-macos.dmg"
           ls -la GooseAye-*.dmg
