@@ -4892,7 +4892,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
-                          fontFamily: 'monospace',
+                          fontFamily: monoFontFamily(),
                           fontSize: 10.5,
                         ),
                       ),
@@ -5139,7 +5139,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               child: Text(
                 c.title ?? c.name ?? c.toolCallId,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
+                  fontFamily: monoFontFamily(),
                 ),
                 overflow: TextOverflow.ellipsis,
               ),
