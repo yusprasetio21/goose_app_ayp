@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
     show Clipboard, ClipboardData, LogicalKeyboardKey;
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'code_highlight.dart';
 
@@ -129,12 +130,71 @@ String _langOf(String path) {
   return map[e] ?? e;
 }
 
+/// Ekstensi yang bukan teks (binary) -> tidak dibuka di editor, tapi kartu
+/// info + tombol buka/simpan.
+const _kBinaryExt = {
+  'apk',
+  'exe',
+  'msi',
+  'dmg',
+  'pkg',
+  'ipa',
+  'zip',
+  'rar',
+  '7z',
+  'tar',
+  'gz',
+  'jar',
+  'so',
+  'dll',
+  'dylib',
+  'bin',
+  'class',
+  'o',
+  'a',
+  'pdf',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'ppt',
+  'pptx',
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'ico',
+  'mp3',
+  'mp4',
+  'mov',
+  'wav',
+  'woff',
+  'woff2',
+  'ttf',
+  'otf',
+};
+
+bool isBinaryPath(String path) {
+  final e = path.contains('.') ? path.split('.').last.toLowerCase() : '';
+  return _kBinaryExt.contains(e);
+}
+
+String _humanSize(int bytes) {
+  if (bytes >= 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  return '$bytes B';
+}
+
 class _OpenedTab {
   _OpenedTab(this.path);
   final String path;
   String? content;
   String? error;
   bool loading = false;
+  int? sizeBytes;
   List<String>? _lines;
 
   /// Baris-baris file (lazy + normalisasi CRLF, buang trailing kosong).
@@ -239,10 +299,24 @@ class _FileViewerPageState extends State<FileViewerPage> {
     try {
       if (Platform.isWindows) {
         final f = File(tab.path);
-        tab.content = await f.exists() ? await f.readAsString() : null;
-        tab.error ??= tab.content == null
-            ? 'File tidak ditemukan di mesin ini.'
-            : null;
+        if (isBinaryPath(tab.path)) {
+          // Binary: cek ada + ambil ukuran saja (isi tidak dibaca jadi teks).
+          if (await f.exists()) {
+            tab.sizeBytes = await f.length();
+            tab.content = ''; // tandai sudah selesai load
+          } else {
+            tab.error = 'File tidak ditemukan di mesin ini.';
+          }
+        } else {
+          tab.content = await f.exists() ? await f.readAsString() : null;
+          tab.error ??= tab.content == null
+              ? 'File tidak ditemukan di mesin ini.'
+              : null;
+        }
+      } else if (isBinaryPath(tab.path)) {
+        // Binary di VM: tidak ada isi teks untuk ditampilkan.
+        tab.content = '';
+        tab.error = null;
       } else {
         final fetch = FileViewerPage.agentFetch;
         if (fetch == null) {
@@ -627,7 +701,118 @@ class _FileViewerPageState extends State<FileViewerPage> {
         ),
       );
     }
+    if (isBinaryPath(tab.path)) {
+      return _buildBinaryCard(theme, tab);
+    }
     return _buildEditor(tab);
+  }
+
+  /// Kartu untuk file binary (APK/EXE/DMG/ZIP/PDF/gambar): tidak ada isi teks
+  /// yang bisa ditampilkan, jadi tampilkan info + tombol buka/simpan.
+  Widget _buildBinaryCard(ThemeData theme, _OpenedTab tab) {
+    final name = tab.path.split(Platform.isWindows ? r'\' : '/').last;
+    final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
+    final sizeTxt = tab.sizeBytes != null ? _humanSize(tab.sizeBytes!) : '';
+    final canOpenLocal = Platform.isWindows;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.insert_drive_file_rounded,
+              size: 56,
+              color: theme.colorScheme.primary,
+            ),
+            const SizedBox(height: 14),
+            Text(
+              name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              [
+                if (ext.isNotEmpty) ext.toUpperCase(),
+                if (sizeTxt.isNotEmpty) sizeTxt,
+                'binary - tidak bisa ditampilkan sebagai teks',
+              ].join(' Â· '),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 18),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              alignment: WrapAlignment.center,
+              children: [
+                if (canOpenLocal)
+                  FilledButton.icon(
+                    onPressed: () => _openBinaryLocal(tab.path),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                    label: const Text('Buka file'),
+                  )
+                else
+                  FilledButton.icon(
+                    onPressed: () => _shareBinaryMobile(tab.path),
+                    icon: const Icon(Icons.download_rounded, size: 18),
+                    label: const Text('Simpan / Buka'),
+                  ),
+              ],
+            ),
+            if (canOpenLocal) ...[
+              const SizedBox(height: 6),
+              Text(
+                'App ini jalan di mesin yang sama dengan file, '
+                'jadi bisa dibuka langsung di Windows.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openBinaryLocal(String path) async {
+    try {
+      await Process.run('cmd', ['/c', 'start', '', path]);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Membuka ${path.split(r'\').last}...')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Gagal buka file: $e')));
+      }
+    }
+  }
+
+  Future<void> _shareBinaryMobile(String path) async {
+    try {
+      await SharePlus.instance.share(
+        ShareParams(files: [XFile(path)], text: path.split(r'\').last),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Gagal bagikan file: $e')));
+      }
+    }
   }
 
   /// Editor ala VS Code: latar #1E1E1E, gutter nomor baris, lazy per baris.
