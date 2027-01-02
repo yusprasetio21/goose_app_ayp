@@ -77,6 +77,12 @@ class _GooseMobileAppState extends State<GooseMobileApp> {
       brightness: Brightness.dark,
       surface: const Color(0xFF111417),
     );
+    // Desktop (Windows/macOS/Linux): pakai Inter (font Antigravity) supaya
+    // simpel, elegan, nyaman dibaca di menu maupun chat. Mobile tetap pakai
+    // font sistem (tidak diubah).
+    final isDesktop =
+        !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
     return MaterialApp(
       title: 'Goose Aye',
       debugShowCheckedModeBanner: false,
@@ -84,6 +90,10 @@ class _GooseMobileAppState extends State<GooseMobileApp> {
         colorScheme: scheme,
         useMaterial3: true,
         scaffoldBackgroundColor: const Color(0xFF0F1214),
+        fontFamily: isDesktop ? 'Inter' : null,
+        fontFamilyFallback: isDesktop
+            ? const ['Segoe UI', 'Roboto', 'Arial']
+            : null,
         appBarTheme: const AppBarTheme(
           backgroundColor: Color(0xFF111417),
           surfaceTintColor: Colors.transparent,

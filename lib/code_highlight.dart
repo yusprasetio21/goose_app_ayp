@@ -1,5 +1,15 @@
 import 'package:flutter/material.dart';
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
+
+/// Family font monospace kode: JetBrains Mono di desktop (ala Antigravity),
+/// 'monospace' (font sistem) di mobile.
+String monoFontFamily() =>
+    !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux)
+    ? 'JetBrainsMono'
+    : 'monospace';
 
 /// Syntax highlight ala VS Code (tema Dark+) untuk blok kode markdown.
 /// Tokenizer regex sederhana: komentar, string, angka, keyword, tipe, fungsi.
@@ -258,10 +268,10 @@ class VscCodeBlock extends StatelessWidget {
                 Expanded(
                   child: Text(
                     lang.isEmpty ? 'code' : lang,
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: _muted,
                       fontSize: 10.5,
-                      fontFamily: 'monospace',
+                      fontFamily: monoFontFamily(),
                       letterSpacing: 0.5,
                     ),
                   ),
@@ -275,8 +285,8 @@ class VscCodeBlock extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             child: SelectableText.rich(
               TextSpan(
-                style: const TextStyle(
-                  fontFamily: 'monospace',
+                style: TextStyle(
+                  fontFamily: monoFontFamily(),
                   fontSize: 13,
                   height: 1.6,
                   color: _default,
@@ -327,8 +337,8 @@ class VscThinkingText extends StatelessWidget {
   }
 
   Widget _row(String line, int no, double gutter) {
-    const base = TextStyle(
-      fontFamily: 'monospace',
+    final base = TextStyle(
+      fontFamily: monoFontFamily(),
       fontSize: 12.5,
       height: 1.55,
       color: VscCodeBlock._default,
@@ -379,8 +389,8 @@ class VscThinkingText extends StatelessWidget {
             child: Text(
               '$no',
               textAlign: TextAlign.right,
-              style: const TextStyle(
-                fontFamily: 'monospace',
+              style: TextStyle(
+                fontFamily: monoFontFamily(),
                 fontSize: 10.5,
                 height: 1.55,
                 color: VscCodeBlock._muted,

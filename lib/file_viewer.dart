@@ -639,7 +639,7 @@ class _FileViewerPageState extends State<FileViewerPage> {
             child: Text(
               _query.isEmpty ? '' : '$cur/$total',
               style: theme.textTheme.labelSmall?.copyWith(
-                fontFamily: 'monospace',
+                fontFamily: monoFontFamily(),
               ),
             ),
           ),
@@ -854,8 +854,8 @@ class _FileViewerPageState extends State<FileViewerPage> {
             child: Text(
               '${lineIdx + 1}',
               textAlign: TextAlign.right,
-              style: const TextStyle(
-                fontFamily: 'monospace',
+              style: TextStyle(
+                fontFamily: monoFontFamily(),
                 fontSize: 13,
                 height: 1.5,
                 color: _kGutter,
@@ -866,8 +866,8 @@ class _FileViewerPageState extends State<FileViewerPage> {
           Expanded(
             child: SelectableText.rich(
               TextSpan(
-                style: const TextStyle(
-                  fontFamily: 'monospace',
+                style: TextStyle(
+                  fontFamily: monoFontFamily(),
                   fontSize: 13,
                   height: 1.5,
                   color: _kDefault,
