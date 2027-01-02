@@ -4157,17 +4157,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     ),
                     visualDensity: VisualDensity.compact,
                   ),
-                  IconButton(
-                    tooltip: 'Paste clipboard (Ctrl+V) - gambar/teks',
-                    onPressed: _busy || _connecting
-                        ? null
-                        : _pasteFromClipboard,
-                    icon: Icon(
-                      Icons.content_paste_rounded,
-                      color: theme.colorScheme.primary,
-                    ),
-                    visualDensity: VisualDensity.compact,
-                  ),
                   Expanded(
                     child: CallbackShortcuts(
                       bindings: {
