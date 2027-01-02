@@ -457,6 +457,13 @@ class _InfoMsg extends _Entry {
   final bool isError;
 }
 
+/// Prompt yang menunggu gilirannya (dikirim saat turn sebelumnya selesai).
+class _QueuedPrompt {
+  _QueuedPrompt(this.text, this.attachments);
+  final String text;
+  final List<_Attachment> attachments;
+}
+
 // ---------------------------------------------------------------------------
 // Chat screen
 // ---------------------------------------------------------------------------
@@ -499,6 +506,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final Set<String> _archivedSessions = {};
   bool _connecting = false;
   bool _busy = false;
+
+  /// Antrian prompt masuk saat turn masih berjalan (auto-kirim setelah turn).
+  final List<_QueuedPrompt> _promptQueue = [];
   String _status = 'Belum terhubung';
   bool _statusVisible = true;
   bool _statusIsError = false;
@@ -1442,16 +1452,34 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _send() async {
     final text = _input.text.trim();
-    if ((text.isEmpty && _attachments.isEmpty) || _busy || _connecting) return;
+    if ((text.isEmpty && _attachments.isEmpty) || _connecting) return;
     _input.clear();
     // Keyboard otomatis disembunyikan setelah prompt dikirim.
     FocusManager.instance.primaryFocus?.unfocus();
 
     final pending = List<_Attachment>.from(_attachments);
+    if (_busy) {
+      // Turn sedang berjalan -> masuk antrian (ala goose CLI); dikirim
+      // otomatis begitu turn ini selesai.
+      setState(() {
+        _promptQueue.add(_QueuedPrompt(text, pending));
+        _attachments.clear();
+      });
+      return;
+    }
+    setState(() => _attachments.clear());
+    await _sendPrompt(text, pending);
+  }
+
+  /// Inti pengiriman satu prompt (dipakai _send dan antrian otomatis).
+  Future<void> _sendPrompt(
+    String text,
+    List<_Attachment> pending, {
+    bool fromQueue = false,
+  }) async {
     setState(() {
       _entries.add(_UserMsg(text, attachments: pending));
       _busy = true;
-      _attachments.clear();
     });
     _scrollToBottom(force: true);
 
@@ -1560,7 +1588,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (error != null) {
       _setStatus(error, isError: true);
       _entries.add(_InfoMsg('âš  $error', isError: true));
-      if (mounted) {
+      if (mounted && !fromQueue) {
         setState(() {
           _attachments.insertAll(0, pending);
         });
@@ -1569,6 +1597,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (mounted) setState(() => _busy = false);
     _flushStreamNow();
     _scrollToBottom(force: true);
+    // Ada antrian? Kirim yang paling depan otomatis (antrian habis sendiri).
+    if (error == null && _promptQueue.isNotEmpty && mounted) {
+      final next = _promptQueue.removeAt(0);
+      _setStatus('Antrian: kirim berikutnya...');
+      await _sendPrompt(next.text, next.attachments, fromQueue: true);
+    }
+  }
+
+  void _removeQueued(int index) {
+    if (index < 0 || index >= _promptQueue.length) return;
+    setState(() => _promptQueue.removeAt(index));
   }
 
   Future<void> _addDroppedFiles(List<XFile> files) async {
@@ -4164,6 +4203,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (_promptQueue.isNotEmpty) _buildQueueStrip(theme),
               if (_attachments.isNotEmpty) _buildPendingAttachments(theme),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -4213,22 +4253,108 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  _busy
-                      ? IconButton.filled(
-                          tooltip: 'Stop',
-                          onPressed: _stop,
-                          icon: const Icon(Icons.stop_rounded),
-                        )
-                      : IconButton.filled(
-                          tooltip: 'Kirim',
-                          onPressed: _connecting ? null : _send,
-                          icon: const Icon(Icons.arrow_upward_rounded),
-                        ),
+                  if (_busy) ...[
+                    IconButton.filled(
+                      tooltip: 'Kirim ke antrian (diproses setelah turn ini)',
+                      onPressed: _connecting ? null : _send,
+                      icon: const Icon(Icons.playlist_add_rounded),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton.filled(
+                      tooltip: 'Stop',
+                      onPressed: _stop,
+                      icon: const Icon(Icons.stop_rounded),
+                    ),
+                  ] else
+                    IconButton.filled(
+                      tooltip: 'Kirim',
+                      onPressed: _connecting ? null : _send,
+                      icon: const Icon(Icons.arrow_upward_rounded),
+                    ),
                 ],
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  /// Strip antrian prompt: n chip "1. teks..." (tap untuk hapus).
+  Widget _buildQueueStrip(ThemeData theme) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, right: 4, bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.playlist_play_rounded,
+                size: 16,
+                color: theme.colorScheme.primary,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                'Antrian (${_promptQueue.length}) - dikirim otomatis setelah '
+                'turn ini',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          for (var i = 0; i < _promptQueue.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest.withOpacity(
+                    0.5,
+                  ),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: theme.colorScheme.outlineVariant.withOpacity(0.3),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      '${i + 1}.',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _promptQueue[i].text.isEmpty
+                            ? '(lampiran)'
+                            : _promptQueue[i].text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium,
+                      ),
+                    ),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () => _removeQueued(i),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(
+                          Icons.close_rounded,
+                          size: 15,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
