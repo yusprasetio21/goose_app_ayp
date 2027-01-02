@@ -297,7 +297,9 @@ class _FileViewerPageState extends State<FileViewerPage> {
     tab.loading = true;
     if (mounted) setState(() {});
     try {
-      if (Platform.isWindows) {
+      final isDesktop =
+          Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+      if (isDesktop) {
         final f = File(tab.path);
         if (isBinaryPath(tab.path)) {
           // Binary: cek ada + ambil ukuran saja (isi tidak dibaca jadi teks).
@@ -713,7 +715,8 @@ class _FileViewerPageState extends State<FileViewerPage> {
     final name = tab.path.split(Platform.isWindows ? r'\' : '/').last;
     final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
     final sizeTxt = tab.sizeBytes != null ? _humanSize(tab.sizeBytes!) : '';
-    final canOpenLocal = Platform.isWindows;
+    final canOpenLocal =
+        Platform.isWindows || Platform.isMacOS || Platform.isLinux;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -771,7 +774,7 @@ class _FileViewerPageState extends State<FileViewerPage> {
               const SizedBox(height: 6),
               Text(
                 'App ini jalan di mesin yang sama dengan file, '
-                'jadi bisa dibuka langsung di Windows.',
+                'jadi bisa dibuka langsung dari desktop.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
@@ -786,7 +789,13 @@ class _FileViewerPageState extends State<FileViewerPage> {
 
   Future<void> _openBinaryLocal(String path) async {
     try {
-      await Process.run('cmd', ['/c', 'start', '', path]);
+      if (Platform.isMacOS) {
+        await Process.run('open', [path]);
+      } else if (Platform.isLinux) {
+        await Process.run('xdg-open', [path]);
+      } else {
+        await Process.run('cmd', ['/c', 'start', '', path]);
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Membuka ${path.split(r'\').last}...')),
