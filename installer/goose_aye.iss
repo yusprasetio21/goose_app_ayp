@@ -5,7 +5,7 @@
 ; Catatan: per-user install (tanpa UAC/admin) -> %LocalAppData%\Programs\Goose Aye
 
 #define MyAppName "Goose Aye"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.2.0"
 #define MyAppExe "goose_mobile.exe"
 #define MyAppPublisher "goose aye"
 

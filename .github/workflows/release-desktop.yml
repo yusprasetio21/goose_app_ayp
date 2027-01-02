@@ -1,16 +1,25 @@
-name: Release Desktop (Windows + macOS)
+name: Release Desktop (Windows + macOS) + APK
 
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag release yang mau di-upload (opsional, default: latest)"
+        required: false
+        type: string
 
 permissions:
   contents: write
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # Windows: installer `.exe` (Inno Setup) + portable `.zip`
+  # ---------------------------------------------------------------------------
   windows:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -26,6 +35,7 @@ jobs:
           choco install innosetup -y --no-progress
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           & $iscc "installer\goose_aye.iss"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item "installer\Output\*.exe" "dist\" -Force
       - name: Zip portable build
@@ -37,12 +47,49 @@ jobs:
       - name: Upload to release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.release.tag_name || inputs.tag }}
           files: |
             dist/GooseAye-windows-portable.zip
             dist/*.exe
 
+  # ---------------------------------------------------------------------------
+  # Android: APK release (sama dengan build lokal goose-aye-vXX.apk)
+  # ---------------------------------------------------------------------------
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - name: Rename APK ke versi
+        shell: bash
+        run: |
+          VER=$(grep -E '^version:' pubspec.yaml | sed 's/version: //; s/+.*//')
+          cp build/app/outputs/flutter-apk/app-release.apk "GooseAye-${VER}.apk"
+          ls -la GooseAye-*.apk
+      - name: Upload to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name || inputs.tag }}
+          files: GooseAye-*.apk
+
+  # ---------------------------------------------------------------------------
+  # macOS: DMG (ad-hoc signed). continue-on-error supaya kegagalan runner macOS
+  # tidak membatalkan job windows/android di atas.
+  # ---------------------------------------------------------------------------
   macos:
     runs-on: macos-latest
+    timeout-minutes: 60
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -51,7 +98,7 @@ jobs:
           cache: true
       - run: flutter config --enable-macos-desktop
       - run: flutter pub get
-      - name: Build macOS (ad-hoc sign fallback)
+      - name: Build macOS (ad-hoc sign)
         run: |
           flutter build macos --release || (
             sed -i '' 's/CODE_SIGN_IDENTITY = "Apple Development"/CODE_SIGN_IDENTITY = "-"/g' macos/Runner.xcodeproj/project.pbxproj &&
@@ -59,10 +106,13 @@ jobs:
           )
       - name: Create DMG
         run: |
+          VER=$(grep -E '^version:' pubspec.yaml | sed 's/version: //; s/+.*//')
           APP=$(ls build/macos/Build/Products/Release/*.app | head -n 1)
           hdiutil create -volname "Goose Aye" -srcfolder "$APP" \
-            -format UDZO -ov "GooseAye-macos.dmg"
+            -format UDZO -ov "GooseAye-${VER}-macos.dmg"
+          ls -la GooseAye-*.dmg
       - name: Upload to release
         uses: softprops/action-gh-release@v2
         with:
-          files: GooseAye-macos.dmg
+          tag_name: ${{ github.event.release.tag_name || inputs.tag }}
+          files: GooseAye-*-macos.dmg
