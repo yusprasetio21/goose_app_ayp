@@ -18,6 +18,7 @@ import 'acp_client.dart';
 import 'chat_store.dart';
 import 'code_highlight.dart';
 import 'content_viewer.dart';
+import 'default_config.dart';
 import 'file_viewer.dart';
 import 'mermaid_viewer.dart';
 import 'ppt_deck.dart';
@@ -30,6 +31,7 @@ import 'ppt_themes.dart';
 import 'plugin_registry.dart';
 import 'plugin_screen.dart';
 import 'scheduler_screen.dart';
+import 'terminal_page.dart';
 import 'settings_screen.dart';
 import 'settings_store.dart';
 import 'update_checker.dart';
@@ -628,6 +630,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           embedded: true,
           onExit: _closePanel,
           onResult: _handleUiReplResult,
+        );
+      case 'terminal':
+        return TerminalPage(
+          embedded: true,
+          onExit: _closePanel,
+          config: const TermBridgeConfig(
+            baseUrl: DefaultConfig.termBridgeUrl,
+            token: DefaultConfig.termBridgeToken,
+          ),
         );
       case 'history':
         return _buildHistoryPanel(theme);
@@ -3330,6 +3341,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         return 'Buat Presentasi';
       case 'uirepl':
         return 'UI Replication';
+      case 'terminal':
+        return 'Terminal';
       case 'history':
         return 'Riwayat Sesi';
       case 'searchInChat':
@@ -3421,6 +3434,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   label: 'UI Replication',
                   onTap: () => _openStudioInNewChat('uirepl'),
                   active: _panel == 'uirepl',
+                ),
+                _desktopSidebarButton(
+                  theme,
+                  icon: Icons.terminal_rounded,
+                  label: 'Terminal',
+                  onTap: () => _openPanel('terminal'),
+                  active: _panel == 'terminal',
                 ),
                 _desktopSidebarButton(
                   theme,

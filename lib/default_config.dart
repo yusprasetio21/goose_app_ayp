@@ -32,4 +32,12 @@ class DefaultConfig {
 
   /// Tidak perlu diisi — hanya cache sesi terakhir.
   static const String lastSessionId = '';
+
+  /// URL term-bridge (terminal + SFTP ala MobaXterm) â€” Node server di VM
+  /// yang di-expose lewat Cloudflare Tunnel. Kosong = fitur dinonaktifkan.
+  static const String termBridgeUrl =
+      'https://eat-gene-techrepublic-images.trycloudflare.com';
+
+  /// Token term-bridge (TERM_BRIDGE_TOKEN di VM).
+  static const String termBridgeToken = 'GOOSE_TERM_2027';
 }
