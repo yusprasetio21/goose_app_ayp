@@ -52,6 +52,43 @@ String _wrap(String path) {
   return '[$path](file://$enc)';
 }
 
+/// Ambil daftar path file yang disebut di teks (urut kemunculan pertama,
+/// unik). Dipakai untuk kartu "File diubah" ala Antigravity.
+List<String> extractFilePaths(String text) {
+  final winRe = RegExp(r'[A-Za-z]:\\[\w\\ .\-]+\.\w{1,8}');
+  final uniRe = RegExp(
+    r'(?<![\w:/.-])(?<!\]\()[\w.\-]+(?:/[\w.\-]+)+\.'
+    r'(?:dart|py|md|yaml|yml|json|js|ts|tsx|ps1|sh|txt|iss|xml|gradle|kts|html|'
+    r'css|go|rs|java|toml|cfg|ini|swift|kt|sql|bat|cmd|properties|lock)(?![\w/])',
+    caseSensitive: false,
+  );
+  final seen = <String>{};
+  final out = <String>[];
+  void add(String p) {
+    final k = p.replaceAll('\\', '/').toLowerCase();
+    if (seen.add(k)) out.add(p);
+  }
+
+  void scan(String seg) {
+    for (final m in winRe.allMatches(seg)) {
+      add(m.group(0)!);
+    }
+    for (final m in uniRe.allMatches(seg)) {
+      final p = m.group(0)!;
+      final pl = p.toLowerCase();
+      if (!pl.startsWith('file') && !pl.startsWith('http')) add(p);
+    }
+  }
+
+  scan(text);
+  // Hanya yang berada di dalam code fence / inline code (nanti digabung).
+  final codeRe = RegExp(r'```[\s\S]*?(?:```|$)|`[^`\n]*`');
+  for (final m in codeRe.allMatches(text)) {
+    scan(m.group(0)!);
+  }
+  return out;
+}
+
 /// "file://C%3A%2FUsers%2F..." -> "C:\Users\..." (Windows) atau path biasa.
 String? parseFileUrl(String url) {
   if (!url.toLowerCase().startsWith('file://')) return null;

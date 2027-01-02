@@ -4490,6 +4490,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Widget _buildAssistantBubble(_AssistantMsg e) {
     final theme = Theme.of(context);
     final links = extractUrls(e.text);
+    final filePaths = extractFilePaths(e.text);
     return Padding(
       padding: const EdgeInsets.only(top: 4, bottom: 12),
       child: GestureDetector(
@@ -4632,6 +4633,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                   .toList(),
                             ),
                           ],
+                          if (filePaths.isNotEmpty) ...[
+                            if (links.isNotEmpty) const SizedBox(height: 10),
+                            Text(
+                              'File diubah',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (final p in filePaths)
+                                  _buildFileRow(theme, p),
+                              ],
+                            ),
+                          ],
                         ],
                       )
                     : const SizedBox(width: double.infinity, height: 0),
@@ -4662,6 +4682,76 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ),
       visualDensity: VisualDensity.compact,
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+  }
+
+  /// Baris file ala Antigravity: ikon + nama file + path redup, tap -> viewer
+  /// VS Code (tab closeable).
+  Widget _buildFileRow(ThemeData theme, String path) {
+    final name = path.split(Platform.isWindows ? r'\' : '/').last;
+    final dir = path.length > name.length
+        ? path
+              .substring(0, path.length - name.length)
+              .replaceAll(RegExp(r'[\\/]+$'), '')
+        : '';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => FileViewerPage.open(context, path),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.4),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: theme.colorScheme.outlineVariant.withOpacity(0.35),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.code_rounded,
+                size: 16,
+                color: theme.colorScheme.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (dir.isNotEmpty)
+                      Text(
+                        dir,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                          fontFamily: 'monospace',
+                          fontSize: 10.5,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: theme.colorScheme.onSurfaceVariant.withOpacity(0.7),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
