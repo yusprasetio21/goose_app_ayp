@@ -548,4 +548,47 @@ class AcpClient {
   Future<void> deleteSession(String sessionId) async {
     await _request('session/delete', {'sessionId': sessionId});
   }
+
+  /// Baca isi file DI MESIN AGENT tanpa menyentuh chat (dipakai file viewer).
+  ///
+  /// Buat sesi ACP TERPISAH dari sesi chat; semua `session/update` milik sesi
+  /// karantina diabaikan handler chat (sessionId != chat sessionId), dan prompt
+  /// tidak pernah masuk ke `_entries`. Mengembalikan isi file (string) atau
+  /// null kalau gagal. `NOT_FOUND` dikembalikan persis bila file tidak ada.
+  Future<String?> readFileSilent({
+    required String path,
+    required String cwd,
+    String? model,
+  }) async {
+    if (!isConnected) return null;
+    final sid = await newSession(cwd, model: model);
+    final buf = StringBuffer();
+    final prevOnText = onAgentText;
+    void capture(String sessionId, String delta) {
+      if (sessionId == sid) buf.write(delta);
+      prevOnText?.call(sessionId, delta);
+    }
+
+    try {
+      onAgentText = capture;
+      await prompt(sid, [
+        {
+          'type': 'text',
+          'text':
+              'Baca file ini di VM dan balas HANYA isi file utuh dalam SATU '
+              'blok kode ``` tanpa penjelasan dan tanpa memotong isi:\n$path\n'
+              'Kalau file tidak ada, balas persis: NOT_FOUND',
+        },
+      ]);
+      final raw = buf.toString();
+      return raw.trim().isEmpty ? null : raw;
+    } catch (_) {
+      return null;
+    } finally {
+      onAgentText = prevOnText;
+      try {
+        await deleteSession(sid);
+      } catch (_) {}
+    }
+  }
 }

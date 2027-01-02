@@ -2,7 +2,8 @@
 /// warna-warni (tema Dark+), gutter nomor baris, search dalam file (Ctrl+F
 /// di desktop / icon 🔍 di mobile), copy isi file, dan sumber konten adaptif:
 /// - Windows/desktop: baca file langsung (app jalan di VM yang sama).
-/// - Mobile: ambil via agent goose (agentFetch -> prompt baca file di VM).
+/// - Mobile: ambil via agent goose (agentFetch -> sesi ACP karantina, tidak
+///   menyentuh chat).
 ///
 /// Path file yang disebut AI di chat otomatis di-linkify (lihat
 /// [linkifyFilePaths]) dan diklik -> openSmartLink -> [FileViewerPage.open].
@@ -247,12 +248,7 @@ class _FileViewerPageState extends State<FileViewerPage> {
         if (fetch == null) {
           tab.error = 'Buka dari halaman chat untuk membaca file via agent.';
         } else {
-          final raw = await fetch(
-            'Baca file ini di VM dan balas HANYA isi file utuh dalam SATU '
-            'blok kode ``` tanpa penjelasan dan tanpa memotong isi:\n'
-            '${tab.path}\n'
-            'Kalau file tidak ada, balas persis: NOT_FOUND',
-          );
+          final raw = await fetch(tab.path);
           if (raw != null && raw.trim().startsWith('NOT_FOUND')) {
             tab.error = 'File tidak ada di VM.';
           } else if (raw == null) {

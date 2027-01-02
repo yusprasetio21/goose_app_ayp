@@ -887,7 +887,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _inputFocus.addListener(_onInputFocus);
     _settings = widget.settings;
     _scroll.addListener(_onScroll);
-    FileViewerPage.agentFetch = _runVmCommandWithResult;
+    FileViewerPage.agentFetch = _fetchFileSilent;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) UpdateChecker.maybeCheck(context);
     });
@@ -1947,6 +1947,26 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     } catch (e) {
       _setStatus('Gagal ganti model: $e', isError: true);
       return false;
+    }
+  }
+
+  // --- File viewer: baca isi file via agent TANPA menyentuh chat ----------
+  // Dipakai FileViewerPage.agentFetch di mobile: bikin sesi ACP karantina,
+  // jadi prompt "Baca file ini..." tidak pernah muncul di chat dan AI tidak
+  // malah menanggapinya sebagai perintah user.
+  Future<String?> _fetchFileSilent(String path) async {
+    try {
+      if (!_client.isConnected) {
+        await _reconnect();
+      }
+      if (!_client.isConnected) return null;
+      return await _client.readFileSilent(
+        path: path,
+        cwd: _settings.cwd,
+        model: _chosenModel,
+      );
+    } catch (_) {
+      return null;
     }
   }
 
